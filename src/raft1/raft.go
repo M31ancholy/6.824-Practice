@@ -114,7 +114,7 @@ type RequestVoteArgs struct {
 	Term	int
 	// candidate which is requesting vote
 	CandidateId int
-	// candidate related info\
+	// candidate related info
 	LastLogIndex int
 	LastLogTerm  int
 }
@@ -193,12 +193,28 @@ func (rf *Raft) ticker() {
 		// Your code here (3A)
 		// Check if a leader election should be started.
 		term, isLeader := rf.GetState()
+		totalVote := 0
 		if !isLeader {
-			for _, peer := range rf.peers{
-				// TODO 询问每个peer 东西？
-				rf.sendRequestVote()
+			for serverIdx, _ := range rf.peers{
+				reqArgs := &RequestVoteArgs{
+					Term: term,
+				}
+				replyStruct := &RequestVoteReply{}
+				ok := rf.sendRequestVote(serverIdx,reqArgs,replyStruct)
+				if !ok{
+					// TODO: 要做一些失败的处理
+				}
+				if replyStruct.VoteGranted{
+					totalVote++
+				}
+				
+				// Got Quorum Vote  
+				if totalVote>len(rf.peers)/2{
+					break
+				}
 			}
 		}
+
 		// pause for a random amount of time between 50 and 350
 		// milliseconds.
 		ms := 50 + (rand.Int63() % 300)

@@ -1,2 +1,6 @@
 pkg/
+.DS_Store
+.zed
+.vscode
+.idea
 *-handin.tar.gz
