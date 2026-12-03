@@ -34,7 +34,11 @@ type Raft struct {
 	curTerm int
 	// candidate id that this server votedFor
 	votedFor int
-	log      []logEntry
+
+	// judge if this is leader
+	isLeader bool
+
+	log []logEntry
 }
 
 type logEntry struct {
@@ -49,7 +53,28 @@ func (rf *Raft) GetState() (int, bool) {
 	var term int
 	var isleader bool
 	// Your code here (3A).
+
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+	
+	term = rf.curTerm
+	isleader = rf.isLeader
+
 	return term, isleader
+}
+
+// SetLeaderState
+func (rf *Raft) SetState(isLeader bool, term int) bool {
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+
+	rf.isLeader = isLeader
+
+	if term != -1{
+		rf.curTerm = term		
+	}
+	
+	return true
 }
 
 // save Raft's persistent state to stable storage,
@@ -111,7 +136,7 @@ func (rf *Raft) Snapshot(index int, snapshot []byte) {
 type RequestVoteArgs struct {
 	// Your data here (3A, 3B).
 	// candidate's term
-	Term	int
+	Term int
 	// candidate which is requesting vote
 	CandidateId int
 	// candidate related info
@@ -125,8 +150,8 @@ type RequestVoteReply struct {
 	// Your data here (3A).
 
 	// currentTerm
-	Term    int
-	// if candidate received vote 
+	Term int
+	// if candidate received vote
 	VoteGranted bool
 }
 
@@ -189,27 +214,32 @@ func (rf *Raft) Start(command interface{}) (int, int, bool) {
 }
 
 func (rf *Raft) ticker() {
-	for  {
+	for {
 		// Your code here (3A)
 		// Check if a leader election should be started.
 		term, isLeader := rf.GetState()
 		totalVote := 0
 		if !isLeader {
-			for serverIdx, _ := range rf.peers{
+			for serverIdx, _ := range rf.peers {
 				reqArgs := &RequestVoteArgs{
 					Term: term,
 				}
 				replyStruct := &RequestVoteReply{}
-				ok := rf.sendRequestVote(serverIdx,reqArgs,replyStruct)
-				if !ok{
+				ok := rf.sendRequestVote(serverIdx, reqArgs, replyStruct)
+				if !ok {
 					// TODO: 要做一些失败的处理
 				}
-				if replyStruct.VoteGranted{
+				if replyStruct.VoteGranted {
 					totalVote++
 				}
-				
-				// Got Quorum Vote  
-				if totalVote>len(rf.peers)/2{
+
+				// Got Quorum Vote
+				if totalVote > len(rf.peers)/2 {
+					// SetLeaderState
+					
+
+
+					
 					break
 				}
 			}
