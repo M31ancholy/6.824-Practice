@@ -38,6 +38,23 @@ type Raft struct {
 	isLeader bool
 	// raft server storage
 	log []logEntry
+
+	// volatile properties
+
+	// index of highest log entry known to be
+	// committed (initialized to 0, increases
+	// monotonically)
+	commitIndex int
+
+	// index of highest log entry applied to state
+	// machine (initialized to 0, increases
+	// monotonically)
+	lastApplied int
+
+	// volatile state especially for leaders
+	nextIndex []int
+
+	matchIndex []int
 }
 
 type logEntry struct {
