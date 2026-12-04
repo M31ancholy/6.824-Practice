@@ -34,15 +34,14 @@ type Raft struct {
 	curTerm int
 	// candidate id that this server votedFor
 	votedFor int
-
 	// judge if this is leader
 	isLeader bool
-
+	// raft server storage
 	log []logEntry
 }
 
 type logEntry struct {
-	Index   int
+	Term   int
 	Command string
 }
 
@@ -56,7 +55,7 @@ func (rf *Raft) GetState() (int, bool) {
 
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
-	
+
 	term = rf.curTerm
 	isleader = rf.isLeader
 
@@ -70,10 +69,10 @@ func (rf *Raft) SetState(isLeader bool, term int) bool {
 
 	rf.isLeader = isLeader
 
-	if term != -1{
-		rf.curTerm = term		
+	if term != -1 {
+		rf.curTerm = term
 	}
-	
+
 	return true
 }
 
@@ -139,6 +138,7 @@ type RequestVoteArgs struct {
 	Term int
 	// candidate which is requesting vote
 	CandidateId int
+	
 	// candidate related info
 	LastLogIndex int
 	LastLogTerm  int
@@ -158,6 +158,23 @@ type RequestVoteReply struct {
 // example RequestVote RPC handler.
 func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	// Your code here (3A, 3B).
+
+	// process candidates' request for leader
+	// Reply false if term < currentTerm
+	if args.LastLogTerm < rf.curTerm {
+		reply.VoteGranted = false
+		return
+	}
+
+	// if votedFor is null or candidateId, and candidate’s log is at
+	// least as up-to-date as receiver’s log, grant vote 
+	if rf.votedFor == -1 && args.LastLogIndex >= len(rf.log)-1 {
+			// TODO: how to set the term?
+			reply.VoteGranted = true
+	}
+	
+	// fall back
+	reply.VoteGranted = false
 }
 
 // example code to send a RequestVote RPC to a server.
@@ -236,10 +253,7 @@ func (rf *Raft) ticker() {
 				// Got Quorum Vote
 				if totalVote > len(rf.peers)/2 {
 					// SetLeaderState
-					
 
-
-					
 					break
 				}
 			}
@@ -269,6 +283,10 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.me = me
 
 	// Your initialization code here (3A, 3B, 3C).
+
+	rf.isLeader = false
+	rf.votedFor = -1
+	rf.curTerm  = 1
 
 	// initialize from state persisted before a crash
 	rf.readPersist(persister.ReadRaftState())
