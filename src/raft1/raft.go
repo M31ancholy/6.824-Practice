@@ -418,6 +418,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	// start ticker goroutine to start elections
 	go rf.tickerForLeaderElection()
 
+	go rf.tickerForHeartBeat()
 	
 
 	return rf
