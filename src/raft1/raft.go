@@ -17,6 +17,7 @@ import (
 	"6.5840/labrpc"
 	"6.5840/raftapi"
 	"6.5840/tester1"
+	"k8s.io/kube-openapi/cmd/openapi-gen/args"
 )
 
 // A Go object implementing a single Raft peer.
@@ -255,12 +256,19 @@ type AppendEntriesReply struct {
 	// prevLogIndex and prevLogTerm 
 	success bool
 }
-
+// RequestAddAppendEntries process the AppendEntry request
 func (rf *Raft) RequestAddAppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply) {
 	
 }
 
 func (rf *Raft) sendRequestAddAppendEntries(server int, args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
+	ok := rf.peers[server].Call("Raft.RequestAddAppendEntries", args, reply)
+	return ok
+}
+
+func (rf *Raft) sendHeartBeat (server int, args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
+	// explicitly set Entry Field to nil
+	args.Entries = nil
 	ok := rf.peers[server].Call("Raft.RequestAddAppendEntries", args, reply)
 	return ok
 }
@@ -286,7 +294,29 @@ func (rf *Raft) Start(command interface{}) (int, int, bool) {
 	return index, term, isLeader
 }
 
-func (rf *Raft) ticker() {
+func (rf *Raft) tickerForHeartBeat(){
+	for {
+		// pause for a fixed amount of time
+		ms := 10
+		time.Sleep(time.Duration(ms) * time.Millisecond)
+
+
+		for serverIdx,_ := range rf.peers{
+			args := &AppendEntriesArgs{}
+			reply := &AppendEntriesReply{}
+			ok := rf.sendHeartBeat(serverIdx,args,reply)
+			if !ok{
+				
+			}
+
+			if reply.success{
+				
+			}
+		}
+	}
+}
+
+func (rf *Raft) tickerForLeaderElection() {
 	for {
 		// Your code here (3A)
 		// Check if a leader election should be started.
@@ -336,6 +366,7 @@ func (rf *Raft) ticker() {
 					// just a follower
 					break CheckLoop
 				}
+				// TODO InterruptChan
 			}
 		}
 
@@ -349,7 +380,7 @@ func (rf *Raft) ticker() {
 	}
 }
 
-// prepartionForLeaderElection prepares
+// prepartionForLeaderElection prepare things for leader election
 func (rf *Raft) prepartionForLeaderElection() {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
@@ -385,7 +416,9 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.readPersist(persister.ReadRaftState())
 
 	// start ticker goroutine to start elections
-	go rf.ticker()
+	go rf.tickerForLeaderElection()
+
+	
 
 	return rf
 }
