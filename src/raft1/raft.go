@@ -21,6 +21,7 @@ import (
 
 // A Go object implementing a single Raft peer.
 type Raft struct {
+	// these are four properties that wont be constantly changed
 	mu        sync.Mutex          // Lock to protect shared access to this peer's state
 	peers     []*labrpc.ClientEnd // RPC end points of all peers
 	persister *tester.Persister   // Object to hold this peer's persisted state
@@ -33,8 +34,9 @@ type Raft struct {
 	// curTerm of this server
 	curTerm int
 	// candidate id that this server votedFor
+	// -1 stands for not sending any vote
 	votedFor int
-	// judge if this is leader
+	// if raft thinks that it is leader
 	isLeader bool
 	// raft server storage
 	log []logEntry
@@ -58,7 +60,7 @@ type Raft struct {
 }
 
 type logEntry struct {
-	Term   int
+	Term    int
 	Command string
 }
 
@@ -68,6 +70,7 @@ func (rf *Raft) GetState() (int, bool) {
 
 	var term int
 	var isleader bool
+
 	// Your code here (3A).
 
 	rf.mu.Lock()
@@ -155,7 +158,7 @@ type RequestVoteArgs struct {
 	Term int
 	// candidate which is requesting vote
 	CandidateId int
-	
+
 	// candidate related info
 	LastLogIndex int
 	LastLogTerm  int
@@ -184,14 +187,19 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	}
 
 	// if votedFor is null or candidateId, and candidate’s log is at
-	// least as up-to-date as receiver’s log, grant vote 
+	// least as up-to-date as receiver’s log, grant vote
 	if rf.votedFor == -1 && args.LastLogIndex >= len(rf.log)-1 {
-			// TODO: how to set the term?
-			reply.VoteGranted = true
+		// TODO: how to set the term?
+		reply.VoteGranted = true
+
+		// Set VotedFor field
+		rf.votedFor = args.CandidateId
 	}
-	
+
 	// fall back
 	reply.VoteGranted = false
+	// TODO: Term should be set
+
 }
 
 // example code to send a RequestVote RPC to a server.
@@ -251,25 +259,27 @@ func (rf *Raft) ticker() {
 	for {
 		// Your code here (3A)
 		// Check if a leader election should be started.
-		term, isLeader := rf.GetState()
+		_, isLeader := rf.GetState()
 		if !isLeader {
-			// increase the term
-			rf.curTerm++
-			// turn into candidate mode 
-			// -2 stand for itself
-			rf.votedFor = -2
+
+			rf.prepartionForLeaderElection()
+
 			// check all the votes
+			// the candidate already votedfor itself
 			acquiredVote := 1
-			syncChan := make(chan struct{},1000)
+			syncChan := make(chan struct{}, 1000)
 			for serverIdx, _ := range rf.peers {
-				go func(){
+				// paralell request
+				go func() {
 					reqArgs := &RequestVoteArgs{
-						Term: term,
+						CandidateId: rf.me,
+						Term:        rf.curTerm,
 					}
 					replyStruct := &RequestVoteReply{}
 					ok := rf.sendRequestVote(serverIdx, reqArgs, replyStruct)
 					if !ok {
 						// TODO: 要做一些失败的处理
+						return
 					}
 					if replyStruct.VoteGranted {
 						syncChan <- struct{}{}
@@ -277,31 +287,45 @@ func (rf *Raft) ticker() {
 				}()
 			}
 
-			timeoutChan := time.After(3*time.Second)
-			// listen the chanel to add
-			// 
-			CheckLoop:
+			timeoutChan := time.After(3 * time.Second)
+		CheckLoop:
+		// listen the chanel to add
 			for {
-				select{
-					case <- syncChan:
-						acquiredVote++
-						if acquiredVote>len(rf.peers)/2{
-							rf.SetState(true,rf.curTerm)
-							break CheckLoop
-						}
-					case <- timeoutChan:
-						// failed to be a leader
-						// just a follower
+				select {
+				case <-syncChan:
+					acquiredVote++
+					if acquiredVote > len(rf.peers)/2 {
+						rf.SetState(true, rf.curTerm)
 						break CheckLoop
+					}
+				case <-timeoutChan:
+					// failed to be a leader
+					// just a follower
+					break CheckLoop
 				}
 			}
 		}
 
+		rf.mu.Lock()
+		rf.votedFor = -1
+		rf.mu.Unlock()
 		// pause for a random amount of time between 50 and 350
 		// milliseconds.
 		ms := 50 + (rand.Int63() % 300)
 		time.Sleep(time.Duration(ms) * time.Millisecond)
 	}
+}
+
+// prepartionForLeaderElection prepares
+func (rf *Raft) prepartionForLeaderElection() {
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+
+	// increase the term
+	rf.curTerm++
+	// turn into candidate mode
+	// and vote for itself
+	rf.votedFor = rf.me
 }
 
 // the service or tester wants to create a Raft server. the ports
@@ -324,7 +348,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 
 	rf.isLeader = false
 	rf.votedFor = -1
-	rf.curTerm  = 1
+	rf.curTerm = 1
 
 	// initialize from state persisted before a crash
 	rf.readPersist(persister.ReadRaftState())
