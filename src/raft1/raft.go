@@ -252,26 +252,47 @@ func (rf *Raft) ticker() {
 		// Your code here (3A)
 		// Check if a leader election should be started.
 		term, isLeader := rf.GetState()
-		totalVote := 0
 		if !isLeader {
+			// increase the term
+			rf.curTerm++
+			// turn into candidate mode 
+			// -2 stand for itself
+			rf.votedFor = -2
+			// check all the votes
+			acquiredVote := 1
+			syncChan := make(chan struct{},1000)
 			for serverIdx, _ := range rf.peers {
-				reqArgs := &RequestVoteArgs{
-					Term: term,
-				}
-				replyStruct := &RequestVoteReply{}
-				ok := rf.sendRequestVote(serverIdx, reqArgs, replyStruct)
-				if !ok {
-					// TODO: 要做一些失败的处理
-				}
-				if replyStruct.VoteGranted {
-					totalVote++
-				}
+				go func(){
+					reqArgs := &RequestVoteArgs{
+						Term: term,
+					}
+					replyStruct := &RequestVoteReply{}
+					ok := rf.sendRequestVote(serverIdx, reqArgs, replyStruct)
+					if !ok {
+						// TODO: 要做一些失败的处理
+					}
+					if replyStruct.VoteGranted {
+						syncChan <- struct{}{}
+					}
+				}()
+			}
 
-				// Got Quorum Vote
-				if totalVote > len(rf.peers)/2 {
-					// SetLeaderState
-
-					break
+			timeoutChan := time.After(3*time.Second)
+			// listen the chanel to add
+			// 
+			CheckLoop:
+			for {
+				select{
+					case <- syncChan:
+						acquiredVote++
+						if acquiredVote>len(rf.peers)/2{
+							rf.SetState(true,rf.curTerm)
+							break CheckLoop
+						}
+					case <- timeoutChan:
+						// failed to be a leader
+						// just a follower
+						break CheckLoop
 				}
 			}
 		}
