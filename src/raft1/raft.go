@@ -36,8 +36,6 @@ type Raft struct {
 	// candidate id that this server votedFor
 	// -1 stands for not sending any vote
 	votedFor int
-	// if raft thinks that it is leader
-	isLeader bool
 	// raft server storage
 	log []logEntry
 
@@ -77,7 +75,6 @@ func (rf *Raft) GetState() (int, bool) {
 	defer rf.mu.Unlock()
 
 	term = rf.curTerm
-	isleader = rf.isLeader
 
 	return term, isleader
 }
@@ -87,7 +84,6 @@ func (rf *Raft) SetState(isLeader bool, term int) bool {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 
-	rf.isLeader = isLeader
 
 	if term != -1 {
 		rf.curTerm = term
@@ -234,6 +230,41 @@ func (rf *Raft) sendRequestVote(server int, args *RequestVoteArgs, reply *Reques
 	return ok
 }
 
+
+type AppendEntriesArgs struct {
+	// leaders Term
+	Term int
+	// so follower can redirect clients
+	LeaderId int
+	// index of log entry immediately preceding
+	// new ones
+	PrevLogIndex int
+	// term of prevLogIndex entry
+	PrevLogTerm int
+	// log entries to store (empty for heartbeat;
+	// may send more than one for efficiency)
+	Entries []logEntry
+	// leader’s commitIndex
+	LeaderCommit int
+}
+
+type AppendEntriesReply struct {
+	// currentTerm, for leader to update itself
+	term  int
+	// true if follower contained entry matching
+	// prevLogIndex and prevLogTerm 
+	success bool
+}
+
+func (rf *Raft) RequestAddAppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply) {
+	
+}
+
+func (rf *Raft) sendRequestAddAppendEntries(server int, args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
+	ok := rf.peers[server].Call("Raft.RequestAddAppendEntries", args, reply)
+	return ok
+}
+
 // the service using Raft (e.g. a k/v server) wants to start
 // agreement on the next command to be appended to Raft's log. if this
 // server isn't the leader, returns false. otherwise start the
@@ -294,7 +325,9 @@ func (rf *Raft) ticker() {
 				select {
 				case <-syncChan:
 					acquiredVote++
+					// check if gathered quorum vote
 					if acquiredVote > len(rf.peers)/2 {
+						// set as leader
 						rf.SetState(true, rf.curTerm)
 						break CheckLoop
 					}
@@ -345,8 +378,6 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.me = me
 
 	// Your initialization code here (3A, 3B, 3C).
-
-	rf.isLeader = false
 	rf.votedFor = -1
 	rf.curTerm = 1
 
