@@ -23,10 +23,9 @@ type srvStatus = int
 
 const (
 	Follower srvStatus = iota
-	Candidate 
+	Candidate
 	Leader
 )
-
 
 // A Go object implementing a single Raft peer.
 type Raft struct {
@@ -51,7 +50,7 @@ type Raft struct {
 	// volatile properties
 
 	// raft server's current identity
-	status srvStatus
+	status                srvStatus
 	interruptElectionChan chan int
 	// index of highest log entry known to be
 	// committed (initialized to 0, increases
@@ -191,7 +190,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	// Your code here (3A, 3B).
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
-	
+
 	// process candidates' request for leader
 	// Reply false if term < currentTerm
 	// TODO temporary not open
@@ -249,7 +248,6 @@ func (rf *Raft) sendRequestVote(server int, args *RequestVoteArgs, reply *Reques
 	return ok
 }
 
-
 type AppendEntriesArgs struct {
 	// leaders Term
 	Term int
@@ -269,23 +267,25 @@ type AppendEntriesArgs struct {
 
 type AppendEntriesReply struct {
 	// currentTerm, for leader to update itself
-	Term  int
+	Term int
 	// true if follower contained entry matching
-	// prevLogIndex and prevLogTerm 
+	// prevLogIndex and prevLogTerm
 	Success bool
 }
+
 // RequestAddAppendEntries process the AppendEntry request
 func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply) {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 	// check the term
-	if args.Term < rf.curTerm{
+	if args.Term < rf.curTerm {
 		reply.Success = false
 		return
 	}
 
 	// a new term's leader was elected and stop curLeaderElection
 	rf.interruptElectionChan <- args.Term
+	rf.curTerm = args.Term
 	reply.Success = true
 	return
 }
@@ -295,7 +295,7 @@ func (rf *Raft) sendRequestAppendEntries(server int, args *AppendEntriesArgs, re
 	return ok
 }
 
-func (rf *Raft) sendHeartBeat (server int, args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
+func (rf *Raft) sendHeartBeat(server int, args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
 	// explicitly set Entry Field to nil
 	args.Entries = nil
 	ok := rf.peers[server].Call("Raft.RequestAppendEntries", args, reply)
@@ -323,27 +323,25 @@ func (rf *Raft) Start(command interface{}) (int, int, bool) {
 	return index, term, isLeader
 }
 
-func (rf *Raft) tickerForHeartBeat(){
+func (rf *Raft) tickerForHeartBeat() {
 	for {
 		// pause for a fixed amount of time
 		ms := 10
 		time.Sleep(time.Duration(ms) * time.Millisecond)
 
-
-		for serverIdx,_ := range rf.peers{
+		for serverIdx, _ := range rf.peers {
 			args := &AppendEntriesArgs{
-				Term: rf.curTerm,
+				Term:     rf.curTerm,
 				LeaderId: rf.me,
-				
 			}
 			reply := &AppendEntriesReply{}
-			ok := rf.sendHeartBeat(serverIdx,args,reply)
-			if !ok{
-				
+			ok := rf.sendHeartBeat(serverIdx, args, reply)
+			if !ok {
+
 			}
 
-			if reply.Success{
-				
+			if reply.Success {
+
 			}
 		}
 	}
@@ -355,9 +353,17 @@ func (rf *Raft) tickerForLeaderElection() {
 		// Check if a leader election should be started.
 		_, isLeader := rf.GetState()
 		if !isLeader {
-
+			// Wait for a while to receive others heartbeat
+			select {
+				case <-rf.interruptElectionChan:
+					// new leader has been elected
+					// stay as a follower
+					goto End
+				case <- time.After(20*time.Microsecond):
+					// continue election
+					break
+			}
 			rf.prepartionForLeaderElection()
-
 			// check all the votes
 			// the candidate already votedfor itself
 			acquiredVote := 1
@@ -367,8 +373,8 @@ func (rf *Raft) tickerForLeaderElection() {
 				// paralell request
 				go func() {
 					reqArgs := &RequestVoteArgs{
-						CandidateId: raftSnapshot.me,
-						Term:        raftSnapshot.curTerm,
+						CandidateId:  raftSnapshot.me,
+						Term:         raftSnapshot.curTerm,
 						LastLogIndex: raftSnapshot.lastApplied,
 						// LastLogTerm: rf.log,
 					}
@@ -386,7 +392,7 @@ func (rf *Raft) tickerForLeaderElection() {
 
 			timeoutChan := time.After(3 * time.Second)
 		CheckLoop:
-		// listen the chanel to add
+			// listen the chanel to add
 			for {
 				select {
 				case <-voteChan:
@@ -396,29 +402,30 @@ func (rf *Raft) tickerForLeaderElection() {
 						// set as leader
 						rf.setState(Leader, rf.curTerm)
 						// announce others that it is the leader
-						for serverIdx,_ := range rf.peers{
-							rf.sendHeartBeat(serverIdx,&AppendEntriesArgs{
-								Term: raftSnapshot.curTerm,
+						for serverIdx, _ := range rf.peers {
+							rf.sendHeartBeat(serverIdx, &AppendEntriesArgs{
+								Term:     raftSnapshot.curTerm,
 								LeaderId: rf.me,
-							},&AppendEntriesReply{})
+							}, &AppendEntriesReply{})
 						}
 						break CheckLoop
 					}
 				case <-timeoutChan:
 					// failed to be a leader
 					// just a follower
-					rf.setState(Follower, rf.curTerm)
+					rf.setState(Follower, raftSnapshot.curTerm)
 					break CheckLoop
 				// TODO InterruptChan
-				case newTerm := <-rf.interruptElectionChan:
+				case <-rf.interruptElectionChan:
 					// new leader has been elected
 					// turn into follower
-					rf.setState(Follower, newTerm)
 					break CheckLoop
 				}
 			}
 		}
+
 		
+	End:
 		// pause for a random amount of time between 50 and 350
 		// milliseconds.
 		ms := 50 + (rand.Int63() % 300)
@@ -434,7 +441,7 @@ func (rf *Raft) prepartionForLeaderElection() {
 	// increase the term
 	rf.curTerm++
 	rf.votedFor = rf.me
-	
+
 	// turn into candidate mode
 	// and vote for itself
 	rf.status = Candidate
@@ -445,16 +452,12 @@ func (rf *Raft) getCurRfSvcSnapshot() *Raft {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 	rfcpy := &Raft{
-		me: rf.me,
-		curTerm:        rf.curTerm,
+		me:          rf.me,
+		curTerm:     rf.curTerm,
 		lastApplied: rf.lastApplied,
 	}
 	return rfcpy
 }
-
-
-
-
 
 // the service or tester wants to create a Raft server. the ports
 // of all the Raft servers (including this one) are in peers[]. this
@@ -474,7 +477,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 
 	// Your initialization code here (3A, 3B, 3C).
 	// 3A
-	rf.interruptElectionChan = make(chan int,1)
+	rf.interruptElectionChan = make(chan int, 1)
 	rf.commitIndex = 0
 	rf.lastApplied = 0
 	rf.log = make([]logEntry, 0)
@@ -489,7 +492,6 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	go rf.tickerForLeaderElection()
 
 	go rf.tickerForHeartBeat()
-	
 
 	return rf
 }
