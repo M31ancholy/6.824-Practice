@@ -52,7 +52,7 @@ type Raft struct {
 
 	// raft server's current identity
 	status srvStatus
-	interrupt chan struct{}
+	interruptElectionChan chan int
 	// index of highest log entry known to be
 	// committed (initialized to 0, increases
 	// monotonically)
@@ -272,7 +272,18 @@ type AppendEntriesReply struct {
 }
 // RequestAddAppendEntries process the AppendEntry request
 func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply) {
-	
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+	// check the term
+	if args.Term < rf.curTerm{
+		reply.Success = false
+		return
+	}
+
+	// a new term's leader was elected and stop curLeaderElection
+	rf.interruptElectionChan <- args.Term
+	reply.Success = true
+	return
 }
 
 func (rf *Raft) sendRequestAppendEntries(server int, args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
@@ -380,6 +391,13 @@ func (rf *Raft) tickerForLeaderElection() {
 					if acquiredVote > len(rf.peers)/2 {
 						// set as leader
 						rf.setState(Leader, rf.curTerm)
+						// announce others that it is the leader
+						for serverIdx,_ := range rf.peers{
+							rf.sendHeartBeat(serverIdx,&AppendEntriesArgs{
+								Term: raftSnapshot.curTerm,
+								LeaderId: rf.me,
+							},&AppendEntriesReply{})
+						}
 						break CheckLoop
 					}
 				case <-timeoutChan:
@@ -387,8 +405,13 @@ func (rf *Raft) tickerForLeaderElection() {
 					// just a follower
 					rf.setState(Follower, rf.curTerm)
 					break CheckLoop
-				}
 				// TODO InterruptChan
+				case newTerm := <-rf.interruptElectionChan:
+					// new leader has been elected
+					// turn into follower
+					rf.setState(Follower, newTerm)
+					break CheckLoop
+				}
 			}
 		}
 
@@ -417,10 +440,10 @@ func (rf *Raft) prepartionForLeaderElection() {
 }
 
 // shallow copy
-func (rf *Raft) getCurRfSvcSnapshot() Raft {
+func (rf *Raft) getCurRfSvcSnapshot() *Raft {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
-	rfcpy := Raft{
+	rfcpy := &Raft{
 		me: rf.me,
 		curTerm:        rf.curTerm,
 		lastApplied: rf.lastApplied,
@@ -450,7 +473,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 
 	// Your initialization code here (3A, 3B, 3C).
 	// 3A
-	rf.interrupt = make(chan struct{})
+	rf.interruptElectionChan = make(chan int,1)
 	rf.commitIndex = 0
 	rf.lastApplied = 0
 	rf.log = make([]logEntry, 0)
