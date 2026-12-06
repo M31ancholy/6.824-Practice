@@ -19,6 +19,15 @@ import (
 	"6.5840/tester1"
 )
 
+type srvStatus = int
+
+const (
+	Follower srvStatus = iota
+	Candidate 
+	Leader
+)
+
+
 // A Go object implementing a single Raft peer.
 type Raft struct {
 	// these are four properties that wont be constantly changed
@@ -41,9 +50,9 @@ type Raft struct {
 
 	// volatile properties
 
-	// whether the server thinks its a leader
-	isLeader bool
-
+	// raft server's current identity
+	status 
+	interrupt chan struct{}
 	// index of highest log entry known to be
 	// committed (initialized to 0, increases
 	// monotonically)
@@ -77,18 +86,18 @@ func (rf *Raft) GetState() (int, bool) {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 
-	isleader = rf.isLeader
+	isleader = (rf.status == Leader)
 	term = rf.curTerm
 
 	return term, isleader
 }
 
 // SetLeaderState
-func (rf *Raft) SetState(isLeader bool, term int) bool {
-	rf.mu.Lock()
+func (rf *Raft) SetState(status srvStatus, term int) bool {
 	defer rf.mu.Unlock()
+	rf.mu.Lock()
 
-	rf.isLeader = isLeader
+	rf.status = status
 	rf.curTerm = term
 
 	return true
@@ -270,7 +279,7 @@ func (rf *Raft) sendRequestAppendEntries(server int, args *AppendEntriesArgs, re
 func (rf *Raft) sendHeartBeat (server int, args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
 	// explicitly set Entry Field to nil
 	args.Entries = nil
-	ok := rf.peers[server].Call("Raft.RequestAddAppendEntries", args, reply)
+	ok := rf.peers[server].Call("Raft.RequestAppendEntries", args, reply)
 	return ok
 }
 
@@ -333,7 +342,7 @@ func (rf *Raft) tickerForLeaderElection() {
 			// check all the votes
 			// the candidate already votedfor itself
 			acquiredVote := 1
-			syncChan := make(chan struct{}, 1000)
+			voteChan := make(chan struct{}, 1000)
 			for serverIdx, _ := range rf.peers {
 				// paralell request
 				go func() {
@@ -348,7 +357,7 @@ func (rf *Raft) tickerForLeaderElection() {
 						return
 					}
 					if replyStruct.VoteGranted {
-						syncChan <- struct{}{}
+						voteChan <- struct{}{}
 					}
 				}()
 			}
@@ -358,17 +367,18 @@ func (rf *Raft) tickerForLeaderElection() {
 		// listen the chanel to add
 			for {
 				select {
-				case <-syncChan:
+				case <-voteChan:
 					acquiredVote++
 					// check if gathered quorum vote
 					if acquiredVote > len(rf.peers)/2 {
 						// set as leader
-						rf.SetState(true, rf.curTerm)
+						rf.SetState(Leader, rf.curTerm)
 						break CheckLoop
 					}
 				case <-timeoutChan:
 					// failed to be a leader
 					// just a follower
+					rf.SetState(Follower, rf.curTerm)
 					break CheckLoop
 				}
 				// TODO InterruptChan
@@ -394,6 +404,7 @@ func (rf *Raft) prepartionForLeaderElection() {
 	rf.curTerm++
 	// turn into candidate mode
 	// and vote for itself
+	rf.status = Candidate
 	rf.votedFor = rf.me
 }
 
