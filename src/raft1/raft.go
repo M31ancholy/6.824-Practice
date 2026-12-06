@@ -206,7 +206,10 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	// If a candidate or leader discovers
 	// that its term is out of date, it immediately reverts to follower state.
 	if args.Term > rf.curTerm {
+		// Once turned into a follower, should interrupt current leaderelection 
 		rf.status = Follower
+		rf.interruptElectionChan <- args.Term
+		
 		rf.curTerm = args.Term
 		// when the term goes up votedFor must be reset
 		rf.votedFor = -1
@@ -220,6 +223,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 		// Set VotedFor field
 		rf.votedFor = args.CandidateId
 		// become a follower
+		// Once turned into a follower, should interrupt current leaderelection 
 		rf.status = Follower
 		rf.interruptElectionChan <- args.Term
 	
@@ -294,16 +298,33 @@ type AppendEntriesReply struct {
 func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply) {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
-	// check the term
+	
+	// check the term if the term is stale, reject
 	if args.Term < rf.curTerm {
 		reply.Success = false
+		reply.Term = rf.curTerm
 		return
 	}
 
-	// a new term's leader was elected and stop curLeaderElection
+	// if one server’s current
+	// term is smaller than the other’s, then it updates its current
+	// term to the larger value.
+	// If a candidate or leader discovers
+	// that its term is out of date, it immediately reverts to follower state.
+	if args.Term > rf.curTerm {
+		rf.curTerm = args.Term
+		// when the term goes up votedFor must be reset
+		rf.votedFor = -1
+		rf.status = Follower
+		rf.interruptElectionChan <- args.Term
+	}
+
+	// there is a leader and stop curLeaderElection
+	rf.status = Follower
 	rf.interruptElectionChan <- args.Term
-	rf.curTerm = args.Term
+
 	reply.Success = true
+	reply.Term = rf.curTerm
 	return
 }
 
