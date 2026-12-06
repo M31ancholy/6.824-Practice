@@ -314,17 +314,16 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 		rf.curTerm = args.Term
 		// when the term goes up votedFor must be reset
 		rf.votedFor = -1
-		rf.status = Follower
-		rf.interruptElectionChan <- args.Term
 	}
 
+	// Note: RequestAppendEntries means the existence of the leader if not rejected
+	// so we should turn rserver into follower state anyway 
 	// there is a leader and stop curLeaderElection
 	rf.status = Follower
 	rf.interruptElectionChan <- args.Term
 
 	reply.Success = true
 	reply.Term = rf.curTerm
-	return
 }
 
 func (rf *Raft) sendRequestAppendEntries(server int, args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
