@@ -96,12 +96,12 @@ func (rf *Raft) setState(status srvStatus, term int) bool {
 	defer rf.mu.Unlock()
 
 	rf.status = status
-
-	rf.curTerm = term
-
+	
 	if term > rf.curTerm {
 		rf.votedFor = -1
 	}
+
+	rf.curTerm = term
 
 	return true
 }
@@ -207,6 +207,12 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 
 		// Set VotedFor field
 		rf.votedFor = args.CandidateId
+
+		// become a follower
+		rf.status = Follower
+		rf.curTerm = args.Term
+		rf.interruptElectionChan <- args.Term
+	
 		return
 	}
 
@@ -480,10 +486,10 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.interruptElectionChan = make(chan int, 1)
 	rf.commitIndex = 0
 	rf.lastApplied = 0
+	rf.curTerm = 0
 	rf.log = make([]logEntry, 0)
 	rf.status = Follower
 	rf.votedFor = -1
-	rf.curTerm = 1
 
 	// initialize from state persisted before a crash
 	rf.readPersist(persister.ReadRaftState())
