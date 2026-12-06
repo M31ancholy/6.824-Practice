@@ -82,7 +82,6 @@ func (rf *Raft) GetState() (int, bool) {
 	var isleader bool
 
 	// Your code here (3A).
-
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 
@@ -98,7 +97,12 @@ func (rf *Raft) setState(status srvStatus, term int) bool {
 	defer rf.mu.Unlock()
 
 	rf.status = status
+
 	rf.curTerm = term
+
+	if term > rf.curTerm {
+		rf.votedFor = -1
+	}
 
 	return true
 }
@@ -414,10 +418,7 @@ func (rf *Raft) tickerForLeaderElection() {
 				}
 			}
 		}
-
-		rf.mu.Lock()
-		rf.votedFor = -1
-		rf.mu.Unlock()
+		
 		// pause for a random amount of time between 50 and 350
 		// milliseconds.
 		ms := 50 + (rand.Int63() % 300)
