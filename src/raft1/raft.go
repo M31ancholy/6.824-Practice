@@ -17,6 +17,7 @@ import (
 	"6.5840/labrpc"
 	"6.5840/raftapi"
 	"6.5840/tester1"
+	"go.starlark.net/repl"
 )
 
 type srvStatus = int
@@ -96,7 +97,7 @@ func (rf *Raft) setState(status srvStatus, term int) bool {
 	defer rf.mu.Unlock()
 
 	rf.status = status
-	
+
 	if term > rf.curTerm {
 		rf.votedFor = -1
 	}
@@ -191,35 +192,45 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 
-	// process candidates' request for leader
-	// Reply false if term < currentTerm
-	// TODO temporary not open
-	// if args.LastLogTerm < rf.curTerm {
-	// 	reply.VoteGranted = false
-	// 	return
-	// }
-
-	// if votedFor is null or candidateId, and candidate’s log is at
-	// least as up-to-date as receiver’s log, grant vote
-	if rf.votedFor == -1 && args.LastLogIndex >= len(rf.log) {
-		// TODO: how to set the term?
-		reply.VoteGranted = true
-
-		// Set VotedFor field
-		rf.votedFor = args.CandidateId
-
-		// become a follower
-		rf.status = Follower
-		rf.curTerm = args.Term
-		rf.interruptElectionChan <- args.Term
-	
+	// If a server receives a request with a stale term
+	// number, it rejects the request.
+	if args.Term < rf.curTerm {
+		reply.VoteGranted = false
+		reply.Term = rf.curTerm
 		return
 	}
 
-	// fall back
-	reply.VoteGranted = false
-	// TODO: Term should be set
+	// if one server’s current
+	// term is smaller than the other’s, then it updates its current
+	// term to the larger value.
+	// If a candidate or leader discovers
+	// that its term is out of date, it immediately reverts to follower state.
+	if args.Term > rf.curTerm {
+		rf.status = Follower
+		rf.curTerm = args.Term
+		// when the term goes up votedFor must be reset
+		rf.votedFor = -1
+	}
 
+	// if votedFor is null or candidateId, and candidate’s log is at
+	// least as up-to-date as receiver’s log, grant vote
+	// the or statement is maybe for some network retry
+	// TODO: potential failure
+	if (rf.votedFor == -1 || rf.votedFor == args.CandidateId) && args.LastLogIndex >= len(rf.log) {
+		// Set VotedFor field
+		rf.votedFor = args.CandidateId
+		// become a follower
+		rf.status = Follower
+		rf.interruptElectionChan <- args.Term
+	
+		reply.VoteGranted = true
+	}
+	
+	// aleady voted for others
+	if !reply.VoteGranted{
+		reply.VoteGranted = false
+	}
+	reply.Term = rf.curTerm
 }
 
 // example code to send a RequestVote RPC to a server.
@@ -361,13 +372,13 @@ func (rf *Raft) tickerForLeaderElection() {
 		if !isLeader {
 			// Wait for a while to receive others heartbeat
 			select {
-				case <-rf.interruptElectionChan:
-					// new leader has been elected
-					// stay as a follower
-					goto End
-				case <- time.After(20*time.Microsecond):
-					// continue election
-					break
+			case <-rf.interruptElectionChan:
+				// new leader has been elected
+				// stay as a follower
+				goto End
+			case <-time.After(20 * time.Microsecond):
+				// continue election
+				break
 			}
 			rf.prepartionForLeaderElection()
 			// check all the votes
@@ -430,7 +441,6 @@ func (rf *Raft) tickerForLeaderElection() {
 			}
 		}
 
-		
 	End:
 		// pause for a random amount of time between 50 and 350
 		// milliseconds.
@@ -483,7 +493,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 
 	// Your initialization code here (3A, 3B, 3C).
 	// 3A
-	rf.interruptElectionChan = make(chan int, 1)
+	rf.interruptElectionChan = make(chan int, 100000)
 	rf.commitIndex = 0
 	rf.lastApplied = 0
 	rf.curTerm = 0
