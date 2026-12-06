@@ -41,6 +41,9 @@ type Raft struct {
 
 	// volatile properties
 
+	// whether the server thinks its a leader
+	isLeader bool
+
 	// index of highest log entry known to be
 	// committed (initialized to 0, increases
 	// monotonically)
@@ -74,6 +77,7 @@ func (rf *Raft) GetState() (int, bool) {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 
+	isleader = rf.isLeader
 	term = rf.curTerm
 
 	return term, isleader
@@ -84,10 +88,8 @@ func (rf *Raft) SetState(isLeader bool, term int) bool {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 
-
-	if term != -1 {
-		rf.curTerm = term
-	}
+	rf.isLeader = isLeader
+	rf.curTerm = term
 
 	return true
 }
@@ -250,17 +252,17 @@ type AppendEntriesArgs struct {
 
 type AppendEntriesReply struct {
 	// currentTerm, for leader to update itself
-	term  int
+	Term  int
 	// true if follower contained entry matching
 	// prevLogIndex and prevLogTerm 
-	success bool
+	Success bool
 }
 // RequestAddAppendEntries process the AppendEntry request
-func (rf *Raft) RequestAddAppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply) {
+func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply) {
 	
 }
 
-func (rf *Raft) sendRequestAddAppendEntries(server int, args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
+func (rf *Raft) sendRequestAppendEntries(server int, args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
 	ok := rf.peers[server].Call("Raft.RequestAddAppendEntries", args, reply)
 	return ok
 }
@@ -301,14 +303,18 @@ func (rf *Raft) tickerForHeartBeat(){
 
 
 		for serverIdx,_ := range rf.peers{
-			args := &AppendEntriesArgs{}
+			args := &AppendEntriesArgs{
+				Term: rf.curTerm,
+				LeaderId: rf.me,
+				
+			}
 			reply := &AppendEntriesReply{}
 			ok := rf.sendHeartBeat(serverIdx,args,reply)
 			if !ok{
 				
 			}
 
-			if reply.success{
+			if reply.Success{
 				
 			}
 		}
