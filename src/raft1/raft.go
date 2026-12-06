@@ -51,7 +51,7 @@ type Raft struct {
 	// volatile properties
 
 	// raft server's current identity
-	status 
+	status srvStatus
 	interrupt chan struct{}
 	// index of highest log entry known to be
 	// committed (initialized to 0, increases
@@ -93,9 +93,9 @@ func (rf *Raft) GetState() (int, bool) {
 }
 
 // SetLeaderState
-func (rf *Raft) SetState(status srvStatus, term int) bool {
-	defer rf.mu.Unlock()
+func (rf *Raft) setState(status srvStatus, term int) bool {
 	rf.mu.Lock()
+	defer rf.mu.Unlock()
 
 	rf.status = status
 	rf.curTerm = term
@@ -185,22 +185,26 @@ type RequestVoteReply struct {
 // example RequestVote RPC handler.
 func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	// Your code here (3A, 3B).
-
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+	
 	// process candidates' request for leader
 	// Reply false if term < currentTerm
-	if args.LastLogTerm < rf.curTerm {
-		reply.VoteGranted = false
-		return
-	}
+	// TODO temporary not open
+	// if args.LastLogTerm < rf.curTerm {
+	// 	reply.VoteGranted = false
+	// 	return
+	// }
 
 	// if votedFor is null or candidateId, and candidate’s log is at
 	// least as up-to-date as receiver’s log, grant vote
-	if rf.votedFor == -1 && args.LastLogIndex >= len(rf.log)-1 {
+	if rf.votedFor == -1 && args.LastLogIndex >= len(rf.log) {
 		// TODO: how to set the term?
 		reply.VoteGranted = true
 
 		// Set VotedFor field
 		rf.votedFor = args.CandidateId
+		return
 	}
 
 	// fall back
@@ -343,12 +347,15 @@ func (rf *Raft) tickerForLeaderElection() {
 			// the candidate already votedfor itself
 			acquiredVote := 1
 			voteChan := make(chan struct{}, 1000)
+			raftSnapshot := rf.getCurRfSvcSnapshot()
 			for serverIdx, _ := range rf.peers {
 				// paralell request
 				go func() {
 					reqArgs := &RequestVoteArgs{
-						CandidateId: rf.me,
-						Term:        rf.curTerm,
+						CandidateId: raftSnapshot.me,
+						Term:        raftSnapshot.curTerm,
+						LastLogIndex: raftSnapshot.lastApplied,
+						// LastLogTerm: rf.log,
 					}
 					replyStruct := &RequestVoteReply{}
 					ok := rf.sendRequestVote(serverIdx, reqArgs, replyStruct)
@@ -372,13 +379,13 @@ func (rf *Raft) tickerForLeaderElection() {
 					// check if gathered quorum vote
 					if acquiredVote > len(rf.peers)/2 {
 						// set as leader
-						rf.SetState(Leader, rf.curTerm)
+						rf.setState(Leader, rf.curTerm)
 						break CheckLoop
 					}
 				case <-timeoutChan:
 					// failed to be a leader
 					// just a follower
-					rf.SetState(Follower, rf.curTerm)
+					rf.setState(Follower, rf.curTerm)
 					break CheckLoop
 				}
 				// TODO InterruptChan
@@ -402,11 +409,28 @@ func (rf *Raft) prepartionForLeaderElection() {
 
 	// increase the term
 	rf.curTerm++
+	rf.votedFor = rf.me
+	
 	// turn into candidate mode
 	// and vote for itself
 	rf.status = Candidate
-	rf.votedFor = rf.me
 }
+
+// shallow copy
+func (rf *Raft) getCurRfSvcSnapshot() Raft {
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+	rfcpy := Raft{
+		me: rf.me,
+		curTerm:        rf.curTerm,
+		lastApplied: rf.lastApplied,
+	}
+	return rfcpy
+}
+
+
+
+
 
 // the service or tester wants to create a Raft server. the ports
 // of all the Raft servers (including this one) are in peers[]. this
@@ -425,6 +449,12 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.me = me
 
 	// Your initialization code here (3A, 3B, 3C).
+	// 3A
+	rf.interrupt = make(chan struct{})
+	rf.commitIndex = 0
+	rf.lastApplied = 0
+	rf.log = make([]logEntry, 0)
+	rf.status = Follower
 	rf.votedFor = -1
 	rf.curTerm = 1
 
