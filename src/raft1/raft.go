@@ -17,7 +17,6 @@ import (
 	"6.5840/labrpc"
 	"6.5840/raftapi"
 	"6.5840/tester1"
-	"go.starlark.net/repl"
 )
 
 type srvStatus = int
