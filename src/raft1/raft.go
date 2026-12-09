@@ -48,8 +48,8 @@ type Raft struct {
 	log []logEntry
 
 	// channels needed
-	interruptElectionChan chan int
 	heartbeatChan chan bool
+	voteChan chan bool
 	
 	// volatile properties
 
@@ -211,7 +211,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	if args.Term > rf.curTerm {
 		// Once turned into a follower, should interrupt current leaderelection
 		rf.status = Follower
-		rf.interruptElectionChan <- args.Term
+		rf.heartbeatChan <- true
 
 		rf.curTerm = args.Term
 		// when the term goes up votedFor must be reset
@@ -225,10 +225,11 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	if (rf.votedFor == -1 || rf.votedFor == args.CandidateId) && args.LastLogIndex >= len(rf.log) {
 		// Set VotedFor field
 		rf.votedFor = args.CandidateId
+		
 		// become a follower
 		// Once turned into a follower, should interrupt current leaderelection
 		rf.status = Follower
-		rf.interruptElectionChan <- args.Term
+		rf.heartbeatChan <- true
 
 		reply.VoteGranted = true
 	}
@@ -324,7 +325,7 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 	// so we should turn rserver into follower state anyway
 	// there is a leader and stop curLeaderElection
 	rf.status = Follower
-	rf.interruptElectionChan <- args.Term
+	rf.heartbeatChan <- true
 
 	reply.Success = true
 	reply.Term = rf.curTerm
@@ -363,31 +364,7 @@ func (rf *Raft) Start(command interface{}) (int, int, bool) {
 	return index, term, isLeader
 }
 
-func (rf *Raft) tickerForHeartBeat() {
-	for {
-		// pause for a fixed amount of time
-		ms := 10
-		time.Sleep(time.Duration(ms) * time.Millisecond)
-
-		for serverIdx, _ := range rf.peers {
-			args := &AppendEntriesArgs{
-				Term:     rf.curTerm,
-				LeaderId: rf.me,
-			}
-			reply := &AppendEntriesReply{}
-			ok := rf.sendHeartBeat(serverIdx, args, reply)
-			if !ok {
-
-			}
-
-			if reply.Success {
-
-			}
-		}
-	}
-}
-
-func (rf *Raft) tickerForLeaderElection() {
+func (rf *Raft) mainLoop() {
 	for {
 		// Your code here (3A)
 		// pause for a random amount of time between 50 and 350
@@ -402,13 +379,24 @@ func (rf *Raft) tickerForLeaderElection() {
 		switch state {
 		case Follower:
 			select{
+				case <- rf.voteChan:
+					// abandon all the unnecessary vote
 				case <- rf.heartbeatChan:
 				// note: this channel will be created every time when executed to select
 				case <- time.After(120*time.Microsecond):
-					rf.startLeaderElection()
+					rf.tryToBeElectedAsLeader()
 			}
 		case Candidate:
+			select{
+				case <- rf.heartbeatChan:
+					// a leader has been elected
+					// turn into Follower and stop election
+					rf.CandidateIntoFollower()
+				case <- rf.voteChan:
+					// design an accumulator to get all the vote
+			}
 		case Leader:
+		
 		}
 	}
 }
@@ -423,18 +411,22 @@ func (rf *Raft) prepartionForLeaderElection() {
 
 	// increase the term
 	rf.curTerm++
-	rf.votedFor = rf.me
-
+	
 	// turn into candidate mode
 	// and vote for itself
 	rf.status = Candidate
+	rf.votedFor = rf.me
 }
 
-func (rf *Raft) startLeaderElection() {
+func (rf *Raft) CandidateIntoFollower(){
+	
+}
+
+func (rf *Raft) tryToBeElectedAsLeader() {
 	rf.prepartionForLeaderElection()
 	// check all the votes
 	// the candidate already votedfor itself
-	acquiredVote := 1
+	// acquiredVote := 1
 	voteChan := make(chan struct{}, 1000)
 	raftSnapshot := rf.getCurRfSvcSnapshot()
 	for serverIdx, _ := range rf.peers {
@@ -453,37 +445,39 @@ func (rf *Raft) startLeaderElection() {
 			}
 		}()
 	}
-CheckLoop:
-	// listen the chanel to add
-	for {
-		select {
-		case <-voteChan:
-			acquiredVote++
-			// check if gathered quorum vote
-			if acquiredVote > len(rf.peers)/2 {
-				// set as leader
-				rf.setState(Leader, rf.curTerm)
-				// announce others that it is the leader
-				for serverIdx, _ := range rf.peers {
-					rf.sendHeartBeat(serverIdx, &AppendEntriesArgs{
-						Term:     raftSnapshot.curTerm,
-						LeaderId: rf.me,
-					}, &AppendEntriesReply{})
-				}
-				break CheckLoop
-			}
-		case <-time.After(3 * time.Second):
-			// failed to be a leader
-			// just a follower
-			rf.setState(Follower, raftSnapshot.curTerm)
-			break CheckLoop
-		// TODO InterruptChan
-		case <-rf.interruptElectionChan:
-			// new leader has been elected
-			// turn into follower
-			break CheckLoop
-		}
-	}
+// CheckLoop:
+// 	// listen the chanel to add
+// 	for {
+// 		select {
+// 		case <-voteChan:
+// 			acquiredVote++
+// 			// check if gathered quorum vote
+// 			if acquiredVote > len(rf.peers)/2 {
+// 				// set as leader
+// 				rf.setState(Leader, rf.curTerm)
+// 				// announce others that it is the leader
+// 				for serverIdx, _ := range rf.peers {
+// 					rf.sendHeartBeat(serverIdx, &AppendEntriesArgs{
+// 						Term:     raftSnapshot.curTerm,
+// 						LeaderId: rf.me,
+// 					}, &AppendEntriesReply{})
+// 				}
+// 				break CheckLoop
+// 			}
+// 		case <-time.After(3 * time.Second):
+// 			// failed to be a leader
+// 			// just a follower
+// 			rf.setState(Follower, raftSnapshot.curTerm)
+// 			break CheckLoop
+// 		// if received heartbeat, then it means new leader has been elected
+// 		// turn into follower
+// 		case <-rf.heartbeatChan:
+// 			rf.mu.Lock()
+// 			rf.status = Follower
+// 			rf.mu.Unlock()
+// 			break CheckLoop
+// 		}
+// 	}
 }
 
 func (rf *Raft) sendHeartBeatToAllPeers() {
@@ -528,17 +522,13 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.votedFor = -1
 
 	// channels needed
-	rf.interruptElectionChan = make(chan int, 100000)
 	rf.heartbeatChan = make(chan bool)
 
-	
 	// initialize from state persisted before a crash
 	rf.readPersist(persister.ReadRaftState())
 
 	// start ticker goroutine to start elections
-	go rf.tickerForLeaderElection()
-
-	go rf.tickerForHeartBeat()
+	go rf.mainLoop()
 
 	return rf
 }
