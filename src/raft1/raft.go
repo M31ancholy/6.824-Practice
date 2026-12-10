@@ -365,7 +365,7 @@ func (rf *Raft) Start(command interface{}) (int, int, bool) {
 	return index, term, isLeader
 }
 
-func (rf *Raft) mainLoop() {
+func (rf *Raft) MainLoop() {
 	for {
 		// Your code here (3A)
 		// pause for a random amount of time between 50 and 350
@@ -382,7 +382,6 @@ func (rf *Raft) mainLoop() {
 			select{
 				case <- rf.voteChan:
 					// abandon all the unnecessary vote
-					// maybe to reset the acquired vote variable?
 				case <- rf.heartbeatChan:
 					// do nothing
 				case <- time.After(120*time.Millisecond):
@@ -413,7 +412,7 @@ func (rf *Raft) mainLoop() {
 				// the logic has been implemented in RequestAppendEntries, so we dont have to do anything here
 				// TODO: the time duration needs to be more accurate
 				case <- time.After(20 * time.Millisecond):
-				
+					go rf.sendHeartBeatToAllPeers()
 			}
 		}
 	}
@@ -466,10 +465,16 @@ func (rf *Raft) FollowerToCandidate() {
 			}
 			replyStruct := &RequestVoteReply{}
 			ok := rf.sendRequestVote(serverIdx, reqArgs, replyStruct)
+
 			if ok && replyStruct.VoteGranted {
 				rf.voteChan <- true
 			}
 		}()
+	 if replyStruct.Term > raftSnapshot.curTerm{
+			rf.mu.Lock()
+			rf.status = Follower
+			rf.mu.Unlock()
+		}
 	}
 // CheckLoop:
 // 	// listen the chanel to add
@@ -509,10 +514,21 @@ func (rf *Raft) FollowerToCandidate() {
 func (rf *Raft) sendHeartBeatToAllPeers() {
 	raftSnapshot := rf.getCurRfSvcSnapshot()
 	for serverIdx, _ := range rf.peers {
+		go func(){
+		reply := &AppendEntriesReply{}
 		rf.sendHeartBeat(serverIdx, &AppendEntriesArgs{
 			Term:     raftSnapshot.curTerm,
 			LeaderId: rf.me,
-		}, &AppendEntriesReply{})
+		}, reply)
+		// TODO：check the receive term if it is no turn it into follower
+		// i dont know if this is necessary
+		if !reply.Success && reply.Term>raftSnapshot.curTerm {
+			rf.mu.Lock()
+			rf.status = Follower
+			// rf.heartbeatChan <- false
+			rf.mu.Unlock()
+		}
+		}()
 	}
 }
 
@@ -560,7 +576,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.readPersist(persister.ReadRaftState())
 
 	// start ticker goroutine to start elections
-	go rf.mainLoop()
+	go rf.MainLoop()
 
 	return rf
 }
