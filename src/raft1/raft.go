@@ -50,13 +50,13 @@ type Raft struct {
 
 	// channels needed
 	heartbeatChan chan bool
-	voteChan chan bool
+	voteChan      chan bool
 
 	// volatile properties
 
 	// raft server's current identity
-	status                srvStatus
-	voteCount			atomic.Int64
+	status    srvStatus
+	voteCount atomic.Int64
 	// index of highest log entry known to be
 	// committed (initialized to 0, increases
 	// monotonically)
@@ -226,7 +226,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	if (rf.votedFor == -1 || rf.votedFor == args.CandidateId) && args.LastLogIndex >= len(rf.log) {
 		// Set VotedFor field
 		rf.votedFor = args.CandidateId
-		
+
 		// become a follower
 		// Once turned into a follower, should interrupt current leaderelection
 		rf.status = Follower
@@ -379,40 +379,40 @@ func (rf *Raft) MainLoop() {
 		rf.mu.Unlock()
 		switch state {
 		case Follower:
-			select{
-				case <- rf.voteChan:
-					// abandon all the unnecessary vote
-				case <- rf.heartbeatChan:
-					// do nothing
-				case <- time.After(120*time.Millisecond):
-					// note: this channel will be created every time when executed to select
-					rf.FollowerToCandidate()
+			select {
+			case <-rf.voteChan:
+				// abandon all the unnecessary vote
+			case <-rf.heartbeatChan:
+				// do nothing
+			case <-time.After(120 * time.Millisecond):
+				// note: this channel will be created every time when executed to select
+				rf.FollowerToCandidate()
 			}
 		case Candidate:
-			select{
-				case <- rf.heartbeatChan:
-					// a leader has been elected
-					// turn into Follower and stop election
-					rf.CandidateToFollower()
-				case <- rf.voteChan:
-					// design an accumulator to get all the vote
-					rf.voteCount.Add(1)
-					if int(rf.voteCount.Load()) > len(rf.peers)/2{
-						rf.voteCount.Store(0)
-						rf.CandidateToLeader()
-					}
+			select {
+			case <-rf.heartbeatChan:
+				// a leader has been elected
+				// turn into Follower and stop election
+				rf.CandidateToFollower()
+			case <-rf.voteChan:
+				// design an accumulator to get all the vote
+				rf.voteCount.Add(1)
+				if int(rf.voteCount.Load()) > len(rf.peers)/2 {
+					rf.voteCount.Store(0)
+					rf.CandidateToLeader()
+				}
 			}
 		case Leader:
-			select{
-				// prevent the stuck of channel
-				case <- rf.voteChan:
-				//send heartBeatToPeer
-				case <- rf.heartbeatChan:
-				// a new leader has been elected turn into follower
-				// the logic has been implemented in RequestAppendEntries, so we dont have to do anything here
-				// TODO: the time duration needs to be more accurate
-				case <- time.After(20 * time.Millisecond):
-					go rf.sendHeartBeatToAllPeers()
+			select {
+			// prevent the stuck of channel
+			case <-rf.voteChan:
+			//send heartBeatToPeer
+			case <-rf.heartbeatChan:
+			// a new leader has been elected turn into follower
+			// the logic has been implemented in RequestAppendEntries, so we dont have to do anything here
+			// TODO: the time duration needs to be more accurate
+			case <-time.After(20 * time.Millisecond):
+				go rf.sendHeartBeatToAllPeers()
 			}
 		}
 	}
@@ -428,21 +428,21 @@ func (rf *Raft) prepartionForLeaderElection() {
 
 	// increase the term
 	rf.curTerm++
-	
+
 	// turn into candidate mode
 	// and vote for itself
 	rf.status = Candidate
 	rf.votedFor = rf.me
 }
 
-func (rf *Raft) CandidateToFollower(){
+func (rf *Raft) CandidateToFollower() {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 	rf.status = Follower
 }
 
-func (rf *Raft) CandidateToLeader(){
-	
+func (rf *Raft) CandidateToLeader() {
+
 }
 
 // turn the status into candidate and request for vote
@@ -456,7 +456,7 @@ func (rf *Raft) FollowerToCandidate() {
 	// the candidate already votedfor itself
 	// setVoteCountTo1
 	rf.voteCount.Store(1)
-	
+
 	raftSnapshot := rf.getCurRfSvcSnapshot()
 	for serverIdx, _ := range rf.peers {
 		// paralell request
@@ -473,7 +473,7 @@ func (rf *Raft) FollowerToCandidate() {
 			if ok && replyStruct.VoteGranted {
 				rf.voteChan <- true
 			}
-			if replyStruct.Term > raftSnapshot.curTerm{
+			if replyStruct.Term > raftSnapshot.curTerm {
 				rf.heartbeatChan <- false
 			}
 		}()
@@ -483,20 +483,20 @@ func (rf *Raft) FollowerToCandidate() {
 func (rf *Raft) sendHeartBeatToAllPeers() {
 	raftSnapshot := rf.getCurRfSvcSnapshot()
 	for serverIdx, _ := range rf.peers {
-		go func(){
-		reply := &AppendEntriesReply{}
-		rf.sendHeartBeat(serverIdx, &AppendEntriesArgs{
-			Term:     raftSnapshot.curTerm,
-			LeaderId: rf.me,
-		}, reply)
-		// TODO：check the receive term if it is no turn it into follower
-		// i dont know if this is necessary
-		if !reply.Success && reply.Term>raftSnapshot.curTerm {
-			rf.mu.Lock()
-			rf.status = Follower
-			// rf.heartbeatChan <- false
-			rf.mu.Unlock()
-		}
+		go func() {
+			reply := &AppendEntriesReply{}
+			rf.sendHeartBeat(serverIdx, &AppendEntriesArgs{
+				Term:     raftSnapshot.curTerm,
+				LeaderId: rf.me,
+			}, reply)
+			// TODO：check the receive term if it is no turn it into follower
+			// i dont know if this is necessary
+			if !reply.Success && reply.Term > raftSnapshot.curTerm {
+				rf.mu.Lock()
+				rf.status = Follower
+				// rf.heartbeatChan <- false
+				rf.mu.Unlock()
+			}
 		}()
 	}
 }
