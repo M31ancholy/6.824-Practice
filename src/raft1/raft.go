@@ -11,6 +11,7 @@ import (
 	//	"bytes"
 	"math/rand"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	//	"6.5840/labgob"
@@ -50,12 +51,12 @@ type Raft struct {
 	// channels needed
 	heartbeatChan chan bool
 	voteChan chan bool
-	
+
 	// volatile properties
 
 	// raft server's current identity
 	status                srvStatus
-	
+	voteCount			atomic.Int64
 	// index of highest log entry known to be
 	// committed (initialized to 0, increases
 	// monotonically)
@@ -381,22 +382,39 @@ func (rf *Raft) mainLoop() {
 			select{
 				case <- rf.voteChan:
 					// abandon all the unnecessary vote
+					// maybe to reset the acquired vote variable?
 				case <- rf.heartbeatChan:
-				// note: this channel will be created every time when executed to select
-				case <- time.After(120*time.Microsecond):
-					rf.tryToBeElectedAsLeader()
+					// do nothing
+				case <- time.After(120*time.Millisecond):
+					// note: this channel will be created every time when executed to select
+					rf.FollowerToCandidate()
 			}
 		case Candidate:
 			select{
 				case <- rf.heartbeatChan:
 					// a leader has been elected
 					// turn into Follower and stop election
-					rf.CandidateIntoFollower()
+					rf.CandidateToFollower()
 				case <- rf.voteChan:
 					// design an accumulator to get all the vote
+					rf.voteCount.Add(1)
+					if int(rf.voteCount.Load()) > len(rf.peers)/2{
+						rf.voteCount.Store(0)
+						rf.CandidateToLeader()
+					}
 			}
 		case Leader:
-		
+			select{
+				// prevent the stuck of channel
+				case <- rf.voteChan:
+				//send heartBeatToPeer
+				case <- rf.heartbeatChan:
+				// a new leader has been elected turn into follower
+				// the logic has been implemented in RequestAppendEntries, so we dont have to do anything here
+				// TODO: the time duration needs to be more accurate
+				case <- time.After(20 * time.Millisecond):
+				
+			}
 		}
 	}
 }
@@ -418,16 +436,24 @@ func (rf *Raft) prepartionForLeaderElection() {
 	rf.votedFor = rf.me
 }
 
-func (rf *Raft) CandidateIntoFollower(){
+func (rf *Raft) CandidateToFollower(){
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+	rf.status = Follower
+}
+
+func (rf *Raft) CandidateToLeader(){
 	
 }
 
-func (rf *Raft) tryToBeElectedAsLeader() {
+// turn the status into candidate and request for vote
+func (rf *Raft) FollowerToCandidate() {
 	rf.prepartionForLeaderElection()
 	// check all the votes
 	// the candidate already votedfor itself
-	// acquiredVote := 1
-	voteChan := make(chan struct{}, 1000)
+	// setVoteCountTo1
+	rf.voteCount.Store(1)
+	
 	raftSnapshot := rf.getCurRfSvcSnapshot()
 	for serverIdx, _ := range rf.peers {
 		// paralell request
@@ -441,7 +467,7 @@ func (rf *Raft) tryToBeElectedAsLeader() {
 			replyStruct := &RequestVoteReply{}
 			ok := rf.sendRequestVote(serverIdx, reqArgs, replyStruct)
 			if ok && replyStruct.VoteGranted {
-				voteChan <- struct{}{}
+				rf.voteChan <- true
 			}
 		}()
 	}
@@ -481,7 +507,13 @@ func (rf *Raft) tryToBeElectedAsLeader() {
 }
 
 func (rf *Raft) sendHeartBeatToAllPeers() {
-
+	raftSnapshot := rf.getCurRfSvcSnapshot()
+	for serverIdx, _ := range rf.peers {
+		rf.sendHeartBeat(serverIdx, &AppendEntriesArgs{
+			Term:     raftSnapshot.curTerm,
+			LeaderId: rf.me,
+		}, &AppendEntriesReply{})
+	}
 }
 
 // shallow copy
