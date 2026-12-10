@@ -448,6 +448,10 @@ func (rf *Raft) CandidateToLeader(){
 // turn the status into candidate and request for vote
 func (rf *Raft) FollowerToCandidate() {
 	rf.prepartionForLeaderElection()
+
+	// the status below are all Candidate
+	// so sending channel will be processed by the MainLoop
+
 	// check all the votes
 	// the candidate already votedfor itself
 	// setVoteCountTo1
@@ -469,46 +473,11 @@ func (rf *Raft) FollowerToCandidate() {
 			if ok && replyStruct.VoteGranted {
 				rf.voteChan <- true
 			}
+			if replyStruct.Term > raftSnapshot.curTerm{
+				rf.heartbeatChan <- false
+			}
 		}()
-	 if replyStruct.Term > raftSnapshot.curTerm{
-			rf.mu.Lock()
-			rf.status = Follower
-			rf.mu.Unlock()
-		}
 	}
-// CheckLoop:
-// 	// listen the chanel to add
-// 	for {
-// 		select {
-// 		case <-voteChan:
-// 			acquiredVote++
-// 			// check if gathered quorum vote
-// 			if acquiredVote > len(rf.peers)/2 {
-// 				// set as leader
-// 				rf.setState(Leader, rf.curTerm)
-// 				// announce others that it is the leader
-// 				for serverIdx, _ := range rf.peers {
-// 					rf.sendHeartBeat(serverIdx, &AppendEntriesArgs{
-// 						Term:     raftSnapshot.curTerm,
-// 						LeaderId: rf.me,
-// 					}, &AppendEntriesReply{})
-// 				}
-// 				break CheckLoop
-// 			}
-// 		case <-time.After(3 * time.Second):
-// 			// failed to be a leader
-// 			// just a follower
-// 			rf.setState(Follower, raftSnapshot.curTerm)
-// 			break CheckLoop
-// 		// if received heartbeat, then it means new leader has been elected
-// 		// turn into follower
-// 		case <-rf.heartbeatChan:
-// 			rf.mu.Lock()
-// 			rf.status = Follower
-// 			rf.mu.Unlock()
-// 			break CheckLoop
-// 		}
-// 	}
 }
 
 func (rf *Raft) sendHeartBeatToAllPeers() {
