@@ -88,8 +88,8 @@ func (rf *Raft) GetState() (int, bool) {
 	// Your code here (3A).
 	// no need to Lock its just a curSnapshot
 	// the function is acted as a way to observe
-	// rf.mu.Lock()
-	// defer rf.mu.Unlock()
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
 
 	isleader = (rf.status == Leader)
 	term = rf.curTerm
@@ -195,8 +195,8 @@ type RequestVoteReply struct {
 // example RequestVote RPC handler.
 func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	// Your code here (3A, 3B).
-	// rf.mu.Lock()
-	// defer rf.mu.Unlock()
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
 
 	// If a server receives a request with a stale term
 	// number, it rejects the request.
@@ -303,8 +303,8 @@ type AppendEntriesReply struct {
 
 // RequestAddAppendEntries process the AppendEntry request
 func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply) {
-	// rf.mu.Lock()
-	// defer rf.mu.Unlock()
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
 
 	// check the term if the term is stale, reject
 	if args.Term < rf.curTerm {
@@ -376,9 +376,9 @@ func (rf *Raft) MainLoop() {
 		// ms := 50 + (rand.Int63() % 300)
 		// time.Sleep(time.Duration(ms) * time.Millisecond)
 
-		// rf.mu.Lock()
+		rf.mu.Lock()
 		state := rf.status
-		// rf.mu.Unlock()
+		rf.mu.Unlock()
 		switch state {
 		case Follower:
 			select {
