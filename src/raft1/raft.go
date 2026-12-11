@@ -86,8 +86,10 @@ func (rf *Raft) GetState() (int, bool) {
 	var isleader bool
 
 	// Your code here (3A).
-	rf.mu.Lock()
-	defer rf.mu.Unlock()
+	// no need to Lock its just a curSnapshot
+	// the function is acted as a way to observe
+	// rf.mu.Lock()
+	// defer rf.mu.Unlock()
 
 	isleader = (rf.status == Leader)
 	term = rf.curTerm
@@ -193,8 +195,8 @@ type RequestVoteReply struct {
 // example RequestVote RPC handler.
 func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	// Your code here (3A, 3B).
-	rf.mu.Lock()
-	defer rf.mu.Unlock()
+	// rf.mu.Lock()
+	// defer rf.mu.Unlock()
 
 	// If a server receives a request with a stale term
 	// number, it rejects the request.
@@ -301,8 +303,8 @@ type AppendEntriesReply struct {
 
 // RequestAddAppendEntries process the AppendEntry request
 func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply) {
-	rf.mu.Lock()
-	defer rf.mu.Unlock()
+	// rf.mu.Lock()
+	// defer rf.mu.Unlock()
 
 	// check the term if the term is stale, reject
 	if args.Term < rf.curTerm {
@@ -374,9 +376,9 @@ func (rf *Raft) MainLoop() {
 		// ms := 50 + (rand.Int63() % 300)
 		// time.Sleep(time.Duration(ms) * time.Millisecond)
 
-		rf.mu.Lock()
+		// rf.mu.Lock()
 		state := rf.status
-		rf.mu.Unlock()
+		// rf.mu.Unlock()
 		switch state {
 		case Follower:
 			select {
@@ -390,17 +392,18 @@ func (rf *Raft) MainLoop() {
 			}
 		case Candidate:
 			select {
-			case <-rf.heartbeatChan:
-				// a leader has been elected
-				// turn into Follower and stop election
-				rf.CandidateToFollower()
 			case <-rf.voteChan:
 				// design an accumulator to get all the vote
 				rf.voteCount.Add(1)
 				if int(rf.voteCount.Load()) > len(rf.peers)/2 {
 					rf.voteCount.Store(0)
 					rf.CandidateToLeader()
+					rf.sendHeartBeatToAllPeers()
 				}
+			case <-rf.heartbeatChan:
+				// a leader has been elected
+				// turn into Follower and stop election
+				rf.CandidateToFollower()
 			}
 		case Leader:
 			select {
@@ -442,7 +445,9 @@ func (rf *Raft) CandidateToFollower() {
 }
 
 func (rf *Raft) CandidateToLeader() {
-
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+	rf.status = Leader
 }
 
 // turn the status into candidate and request for vote
@@ -492,10 +497,10 @@ func (rf *Raft) sendHeartBeatToAllPeers() {
 			// TODO：check the receive term if it is no turn it into follower
 			// i dont know if this is necessary
 			if !reply.Success && reply.Term > raftSnapshot.curTerm {
-				rf.mu.Lock()
-				rf.status = Follower
-				// rf.heartbeatChan <- false
-				rf.mu.Unlock()
+				// rf.mu.Lock()
+				// rf.status = Follower
+				rf.heartbeatChan <- false
+				// rf.mu.Unlock()
 			}
 		}()
 	}
