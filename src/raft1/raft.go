@@ -298,6 +298,11 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 
+	if args.Entries == nil{
+		DPrintfWithServer(rf,"Received HeatBeat From %d",args.LeaderId)
+	}
+
+	
 	// check the term if the term is stale, reject
 	if args.Term < rf.curTerm {
 		reply.Success = false
@@ -511,6 +516,10 @@ func (rf *Raft) StartOrRetryLeaderElection() {
 func (rf *Raft) sendHeartBeatToAllPeers() {
 	raftSnapshot := rf.getCurRfSvcSnapshot()
 	for serverIdx, _ := range rf.peers {
+		if serverIdx == raftSnapshot.me{
+			continue
+		}
+		
 		go func() {
 			reply := &AppendEntriesReply{}
 			rf.sendHeartBeat(serverIdx, &AppendEntriesArgs{
