@@ -49,7 +49,10 @@ type Raft struct {
 	log []logEntry
 
 	// channels needed
-	heartbeatChan       chan bool
+
+	// heartbeatChan stores the term for raft server to follow
+	// -1 stands for the heartbeat sending from passive receive end
+	heartbeatChan       chan int
 	voteChan            chan bool
 	electionTimeOutChan chan bool
 
@@ -299,7 +302,7 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 	defer rf.mu.Unlock()
 
 	if args.Entries == nil{
-		DPrintfWithServer(rf,"Received HeatBeat From %d",args.LeaderId)
+		DPrintfWithServer(rf,"Received HeartBeat From %d",args.LeaderId)
 	}
 
 	
@@ -316,7 +319,7 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 	// If a candidate or leader discovers
 	// that its term is out of date, it immediately reverts to follower state.
 	if args.Term > rf.curTerm {
-		DPrintfWithServer(rf, "Received bigger appendentries term %d", args.Term)
+		DPrintfWithServer(rf, "Received AppendEntries higher term %d", args.Term)
 		rf.curTerm = args.Term
 		// when the term goes up votedFor must be reset
 		rf.votedFor = -1
@@ -326,7 +329,7 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 	// so we should turn rserver into follower state anyway
 	// there is a leader and stop curLeaderElection
 	rf.status = Follower
-	rf.heartbeatChan <- true
+	rf.heartbeatChan <- -1
 
 	reply.Success = true
 	reply.Term = rf.curTerm
@@ -399,10 +402,10 @@ func (rf *Raft) MainLoop() {
 					rf.CandidateToLeader()
 					rf.sendHeartBeatToAllPeers()
 				}
-			case <-rf.heartbeatChan:
+			case term := <-rf.heartbeatChan:
 				// a leader has been elected
 				// turn into Follower and stop election
-				rf.CandidateToFollower()
+				rf.CandidateToFollower(term)
 			case <-rf.electionTimeOutChan:
 				// handle the split vote situation and some unknown corner case
 				// retry the LeaderElection
@@ -424,12 +427,13 @@ func (rf *Raft) MainLoop() {
 			// prevent the stuck of channel
 			case <-rf.voteChan:
 			//send heartBeatToPeer
-			case <-rf.heartbeatChan:
+			case term := <-rf.heartbeatChan:
+				rf.LeaderToFollower(term)
 			// a new leader has been elected turn into follower
 			// the logic has been implemented in RequestAppendEntries, so we dont have to do anything here
 			// TODO: the time duration needs to be more accurate
-			case <-time.After(20 * time.Millisecond):
-				go rf.sendHeartBeatToAllPeers()
+			case <-time.After(30 * time.Millisecond):
+				rf.sendHeartBeatToAllPeers()
 			}
 		}
 	}
@@ -460,11 +464,32 @@ func (rf *Raft) prepartionForLeaderElection() error{
 	return nil
 }
 
-func (rf *Raft) CandidateToFollower() {
+func (rf *Raft) CandidateToFollower(term int) {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
-	DPrintfWithServer(rf, "Function: Candidate to follower")
-	rf.status = Follower
+	if term != -1{
+		rf.curTerm = term
+		rf.votedFor = -1
+		rf.status = Follower
+		DPrintfWithServer(rf, "Function: Candidate to follower and updated the rf.curTerm to %d",rf.curTerm)
+	}else{
+		rf.status = Follower
+		DPrintfWithServer(rf, "Function: Candidate to follower")
+	}
+}
+
+func (rf *Raft) LeaderToFollower(term int) {
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+	if term != -1{
+		rf.curTerm = term
+		rf.votedFor = -1
+		rf.status = Follower
+		DPrintfWithServer(rf, "Function: Candidate to follower and updated the rf.curTerm to %d",rf.curTerm)
+	}else{
+		rf.status = Follower
+		DPrintfWithServer(rf, "Function: Candidate to follower")
+	}
 }
 
 func (rf *Raft) CandidateToLeader() {
@@ -498,15 +523,20 @@ func (rf *Raft) StartOrRetryLeaderElection() {
 					LastLogIndex: raftSnapshot.lastApplied,
 					// LastLogTerm: rf.log,
 				}
-				replyStruct := &RequestVoteReply{}
+				replyStruct := &RequestVoteReply{
+					VoteGranted: false,
+					Term: -1,
+				}
 				DPrintfWithServer(rf, "Requesting server %d Vote for leader，reqArgs %+v", serverIdx,reqArgs)
 				ok := rf.sendRequestVote(serverIdx, reqArgs, replyStruct)
-				DPrintfWithServer(rf, "Received Vote from %d, result is %t，term received is %d", serverIdx, replyStruct.VoteGranted, replyStruct.Term)
+				DPrintfWithServer(rf, "Received Vote from raft server %d, result is %t，term received is %d", serverIdx, replyStruct.VoteGranted, replyStruct.Term)
 				if ok && replyStruct.VoteGranted {
 					rf.voteChan <- true
 				}
 				if replyStruct.Term > raftSnapshot.curTerm {
-					rf.heartbeatChan <- false
+					// 虽然这里触发了变回follower 但是没有更新term
+					// 所以要弄一下
+					rf.heartbeatChan <- replyStruct.Term
 				}
 			}()
 		}
@@ -516,22 +546,28 @@ func (rf *Raft) StartOrRetryLeaderElection() {
 func (rf *Raft) sendHeartBeatToAllPeers() {
 	raftSnapshot := rf.getCurRfSvcSnapshot()
 	for serverIdx, _ := range rf.peers {
-		if serverIdx == raftSnapshot.me{
+		if serverIdx == rf.me{
 			continue
 		}
 		
 		go func() {
-			reply := &AppendEntriesReply{}
+			reply := &AppendEntriesReply{
+				Success: false,
+				Term: -1,	
+			}
 			rf.sendHeartBeat(serverIdx, &AppendEntriesArgs{
 				Term:     raftSnapshot.curTerm,
 				LeaderId: rf.me,
 			}, reply)
 			// TODO：check the receive term if it is no turn it into follower
 			// i dont know if this is necessary
-			if !reply.Success && reply.Term > raftSnapshot.curTerm {
+			rf.mu.Lock()
+			latestCurterm := rf.curTerm
+			rf.mu.Unlock()
+			if !reply.Success && reply.Term > latestCurterm {
 				// rf.mu.Lock()
 				// rf.status = Follower
-				rf.heartbeatChan <- false
+				rf.heartbeatChan <- reply.Term
 				// rf.mu.Unlock()
 			}
 		}()
@@ -552,7 +588,7 @@ func (rf *Raft) getCurRfSvcSnapshot() *Raft {
 
 func (rf *Raft) notifyHeartbeat() {
 	select {
-	case rf.heartbeatChan <- true:
+	case rf.heartbeatChan <- -1:
 	default:
 	}
 }
@@ -592,7 +628,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.votedFor = -1
 
 	// channels needed
-	rf.heartbeatChan = make(chan bool)
+	rf.heartbeatChan = make(chan int)
 	rf.voteChan = make(chan bool)
 	rf.electionTimeOutChan = make(chan bool)
 
