@@ -1,2 +1,7 @@
 pkg/
+.DS_Store
+.zed
+.vscode
+.idea
 *-handin.tar.gz
+src/main/raft1d
