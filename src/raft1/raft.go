@@ -180,14 +180,10 @@ type RequestVoteReply struct {
 	VoteGranted bool
 }
 
-// example RequestVote RPC handler.
 func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	// Your code here (3A, 3B).
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
-	defer func() {
-		DPrintfWithServer(rf, "responding to Candidate, votegranted %t, respond term: %d", reply.VoteGranted, reply.Term)
-	}()
 
 	// If a server receives a request with a stale term
 	// number, it rejects the request.
@@ -386,16 +382,17 @@ func (rf *Raft) MainLoop() {
 			case <-rf.voteChan:
 				// abandon all the unnecessary vote
 			case <-rf.heartbeatChan:
+				// do nothing
 			case <-rf.electionTimeOutChan:
 				// do nothing
 			case <-time.After(randomizedTime() * time.Millisecond):
 				// note: this channel will be created every time
+				// so that we can use this to randomly sleep for a while
 				rf.StartOrRetryLeaderElection()
 			}
 		case Candidate:
 			select {
 			case <-rf.voteChan:
-				// design an accumulator to get all the vote
 				rf.voteCount.Add(1)
 				if int(rf.voteCount.Load()) > len(rf.peers)/2 {
 					rf.voteCount.Store(0)
@@ -512,6 +509,7 @@ func (rf *Raft) StartOrRetryLeaderElection() {
 	// setVoteCountTo1
 	rf.voteCount.Store(1)
 
+	// sendRequestVote To all peers
 	raftSnapshot := rf.getCurRfSvcSnapshot()
 	for serverIdx, _ := range rf.peers {
 		// paralell request
@@ -535,8 +533,6 @@ func (rf *Raft) StartOrRetryLeaderElection() {
 					rf.voteChan <- true
 				}
 				if replyStruct.Term > raftSnapshot.curTerm {
-					// 虽然这里触发了变回follower 但是没有更新term
-					// 所以要弄一下
 					tmp := replyStruct.Term
 					rf.heartbeatChan <- tmp
 				}
@@ -562,23 +558,19 @@ func (rf *Raft) sendHeartBeatToAllPeers() {
 				Term:     raftSnapshot.curTerm,
 				LeaderId: rf.me,
 			}, reply)
-			// TODO：check the receive term if it is no turn it into follower
-			// i dont know if this is necessary
+
+			// handle the AppendEntriesReply
 			rf.mu.Lock()
 			latestCurterm := rf.curTerm
 			rf.mu.Unlock()
 			if !reply.Success && reply.Term > latestCurterm {
-				// rf.mu.Lock()
-				// rf.status = Follower
 				tmp := reply.Term
 				rf.heartbeatChan <- tmp
-				// rf.mu.Unlock()
 			}
 		}()
 	}
 }
 
-// shallow copy
 func (rf *Raft) getCurRfSvcSnapshot() *Raft {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
@@ -590,6 +582,7 @@ func (rf *Raft) getCurRfSvcSnapshot() *Raft {
 	return rfcpy
 }
 
+// used only cant you need to sendchannel twice in a lock protected function
 func (rf *Raft) notifyHeartbeat() {
 	select {
 	case rf.heartbeatChan <- -1:
