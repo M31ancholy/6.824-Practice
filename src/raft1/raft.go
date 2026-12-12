@@ -49,8 +49,9 @@ type Raft struct {
 	log []logEntry
 
 	// channels needed
-	heartbeatChan chan bool
-	voteChan      chan bool
+	heartbeatChan       chan bool
+	voteChan            chan bool
+	electionTimeOutChan chan bool
 
 	// volatile properties
 
@@ -181,16 +182,19 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	// Your code here (3A, 3B).
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
-
+	defer func() {
+    	DPrintfWithServer(rf, "responding to Candidate, votegranted %t, respond term: %d", reply.VoteGranted, reply.Term)
+	}()
+	
 	// If a server receives a request with a stale term
 	// number, it rejects the request.
-	DPrintfWithServer(rf,"Message: curTerm %d,Candidate term %d,Candidate Id : %d",rf.curTerm,args.Term,args.CandidateId)
 	if args.Term < rf.curTerm {
 		reply.VoteGranted = false
 		reply.Term = rf.curTerm
+		DPrintfWithServer(rf, "Rejected because server curTerm %d > Candidate %d 's term %d ", rf.curTerm, args.CandidateId, args.Term)
 		return
 	}
-	
+
 	// if one server’s current
 	// term is smaller than the other’s, then it updates its current
 	// term to the larger value.
@@ -199,37 +203,37 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	if args.Term > rf.curTerm {
 		// Once turned into a follower, should interrupt current leaderelection
 		rf.status = Follower
-		rf.heartbeatChan <- true
-
+		// rf.heartbeatChan <- true
+		rf.notifyHeartbeat()
+		DPrintfWithServer(rf,"Received RequestVote higher term, turned into follower")
 		rf.curTerm = args.Term
 		// when the term goes up votedFor must be reset
 		rf.votedFor = -1
 	}
 
+	reply.Term = rf.curTerm
 	// if votedFor is null or candidateId, and candidate’s log is at
 	// least as up-to-date as receiver’s log, grant vote
 	// the or statement is maybe for some network retry
 	// TODO: potential failure
-
+	
 	// TODO: && args.LastLogIndex >= len(rf.log) temporary removed
-	if (rf.votedFor == -1 || rf.votedFor == args.CandidateId)  {
+	if rf.votedFor == -1 || rf.votedFor == args.CandidateId {
+		DPrintfWithServer(rf, "Voted for candidate raft server %d", args.CandidateId)
 		// Set VotedFor field
 		rf.votedFor = args.CandidateId
 
 		// become a follower
 		// Once turned into a follower, should interrupt current leaderelection
 		rf.status = Follower
-		rf.heartbeatChan <- true
+		// rf.heartbeatChan <- true
+		rf.notifyHeartbeat()
 
 		reply.VoteGranted = true
+	} else{
+		// aleady voted for others
+		DPrintfWithServer(rf, "Alreay Voted for other candidate raft server %d", rf.votedFor)
 	}
-
-	// aleady voted for others
-	DPrintfWithServer(rf,"Alreay Voted For other raft server %d",rf.votedFor)
-	if !reply.VoteGranted {
-		reply.VoteGranted = false
-	}
-	reply.Term = rf.curTerm
 }
 
 // example code to send a RequestVote RPC to a server.
@@ -307,7 +311,7 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 	// If a candidate or leader discovers
 	// that its term is out of date, it immediately reverts to follower state.
 	if args.Term > rf.curTerm {
-		DPrintfWithServer(rf,"Received bigger appendentries term %d",args.Term)
+		DPrintfWithServer(rf, "Received bigger appendentries term %d", args.Term)
 		rf.curTerm = args.Term
 		// when the term goes up votedFor must be reset
 		rf.votedFor = -1
@@ -357,7 +361,7 @@ func (rf *Raft) Start(command interface{}) (int, int, bool) {
 }
 
 func (rf *Raft) MainLoop() {
-	DPrintf("RaftServer %d Start MainLoop",rf.me)
+	DPrintf("RaftServer %d Start MainLoop", rf.me)
 	for {
 		// Your code here (3A)
 		// pause for a random amount of time between 50 and 350
@@ -378,13 +382,12 @@ func (rf *Raft) MainLoop() {
 				// do nothing
 			case <-time.After(randomizedTime() * time.Millisecond):
 				// note: this channel will be created every time
-				rf.FollowerToCandidate()
+				rf.StartOrRetryLeaderElection()
 			}
 		case Candidate:
 			select {
 			case <-rf.voteChan:
 				// design an accumulator to get all the vote
-				
 				rf.voteCount.Add(1)
 				if int(rf.voteCount.Load()) > len(rf.peers)/2 {
 					rf.voteCount.Store(0)
@@ -395,6 +398,21 @@ func (rf *Raft) MainLoop() {
 				// a leader has been elected
 				// turn into Follower and stop election
 				rf.CandidateToFollower()
+			case <-rf.electionTimeOutChan:
+				// handle the split vote situation and some unknown corner case
+				// retry the LeaderElection
+
+				// check if still is Candidate
+				rf.mu.Lock()
+				if rf.status != Candidate{
+					rf.mu.Unlock()
+					break
+				}
+				rf.mu.Unlock()
+				DPrintfWithServer(rf,"election timeout, retry Leader Election")
+				rf.StartOrRetryLeaderElection()
+				// DPrintfWithServer(rf, "election timeout, back to follower by sending ")
+				// rf.CandidateToFollower()
 			}
 		case Leader:
 			select {
@@ -412,13 +430,8 @@ func (rf *Raft) MainLoop() {
 	}
 }
 
-// 50 - 350 random time of Duration
-func randomizedTime() time.Duration {
-	return time.Duration(50 + (rand.Int63() % 300))
-}
-
 // prepartionForLeaderElection prepare things for leader election
-func (rf *Raft) prepartionForLeaderElection() {
+func (rf *Raft) prepartionForLeaderElection() error{
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 
@@ -430,25 +443,35 @@ func (rf *Raft) prepartionForLeaderElection() {
 	// and vote for itself
 	rf.status = Candidate
 	rf.votedFor = rf.me
+
+	// setup the electionTimeout chan
+	go func() {
+		select {
+		case <-time.After(randomizedTime2() * time.Millisecond):
+		case <-time.After(500 * time.Millisecond):
+			rf.electionTimeOutChan <- true
+		}
+	}()
+	return nil
 }
 
 func (rf *Raft) CandidateToFollower() {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
-	DPrintfWithServer(rf,"Function: Candidate to follower")
+	DPrintfWithServer(rf, "Function: Candidate to follower")
 	rf.status = Follower
 }
 
 func (rf *Raft) CandidateToLeader() {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
-	DPrintfWithServer(rf,"Function: Candidate to leader")
+	DPrintfWithServer(rf, "Function: Candidate to leader,current term is %d",rf.curTerm)
 	rf.status = Leader
 }
 
 // turn the status into candidate and request for vote
-func (rf *Raft) FollowerToCandidate() {
-	DPrintfWithServer(rf,"Function: FollowerToCandidate")
+func (rf *Raft) StartOrRetryLeaderElection() {
+	DPrintfWithServer(rf, "Function: StartOrRetryLeaderElection")
 	rf.prepartionForLeaderElection()
 
 	// the status below are all Candidate
@@ -462,7 +485,7 @@ func (rf *Raft) FollowerToCandidate() {
 	raftSnapshot := rf.getCurRfSvcSnapshot()
 	for serverIdx, _ := range rf.peers {
 		// paralell request
-		if serverIdx != rf.me{
+		if serverIdx != rf.me {
 			go func() {
 				reqArgs := &RequestVoteArgs{
 					CandidateId:  raftSnapshot.me,
@@ -471,9 +494,9 @@ func (rf *Raft) FollowerToCandidate() {
 					// LastLogTerm: rf.log,
 				}
 				replyStruct := &RequestVoteReply{}
-				DPrintfWithServer(rf,"Requesting server %d Vote for leader",serverIdx)
+				DPrintfWithServer(rf, "Requesting server %d Vote for leader，reqArgs %+v", serverIdx,reqArgs)
 				ok := rf.sendRequestVote(serverIdx, reqArgs, replyStruct)
-				DPrintfWithServer(rf,"Message: Received Vote from %d, result is %t",serverIdx,replyStruct.VoteGranted)
+				DPrintfWithServer(rf, "Received Vote from %d, result is %t，term received is %d", serverIdx, replyStruct.VoteGranted, replyStruct.Term)
 				if ok && replyStruct.VoteGranted {
 					rf.voteChan <- true
 				}
@@ -518,6 +541,22 @@ func (rf *Raft) getCurRfSvcSnapshot() *Raft {
 	return rfcpy
 }
 
+func (rf *Raft) notifyHeartbeat() {
+	select {
+	case rf.heartbeatChan <- true:
+	default:
+	}
+}
+
+// 50 - 350 random time of Duration
+func randomizedTime() time.Duration {
+	return time.Duration(50 + (rand.Int63() % 300))
+}
+
+func randomizedTime2() time.Duration {
+	return 300 + time.Duration(150+(rand.Int63()%150))
+}
+
 // the service or tester wants to create a Raft server. the ports
 // of all the Raft servers (including this one) are in peers[]. this
 // server's port is peers[me]. all the servers' peers[] arrays
@@ -546,6 +585,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	// channels needed
 	rf.heartbeatChan = make(chan bool)
 	rf.voteChan = make(chan bool)
+	rf.electionTimeOutChan = make(chan bool)
 
 	// initialize from state persisted before a crash
 	rf.readPersist(persister.ReadRaftState())
