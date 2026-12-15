@@ -230,7 +230,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	ifCandidateHasUpToDateLog := func() bool{
 		if lastLogTerm == args.LastLogTerm {
 			// compare the log Index
-			return args.LastLogIndex > rf.commitIndex
+			return args.LastLogIndex >= rf.commitIndex
 		}else{
 			return args.LastLogTerm > lastLogTerm
 		}
