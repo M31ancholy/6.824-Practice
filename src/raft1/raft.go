@@ -165,6 +165,7 @@ type RequestVoteArgs struct {
 	CandidateId int
 
 	// candidate related info
+
 	LastLogIndex int
 	LastLogTerm  int
 }
@@ -216,8 +217,26 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	// the or statement is maybe for some network retry
 	// TODO: potential failure
 
-	// TODO: && args.LastLogIndex >= len(rf.log) temporary removed
-	if rf.votedFor == -1 || rf.votedFor == args.CandidateId {
+	// add check if the log is up to date
+	// Raft determines which of two logs is more up-to-date
+	// by comparing the index and term of the last entries in the
+	// logs. 
+	// If the logs have last entries with different terms, then
+	// the log with the later term is more up-to-date.
+	// If the logs end with the same term, then whichever log is longer is
+	// more up-to-date.
+
+	lastLogTerm := checklastLogTerm(rf)
+	ifCandidateHasUpToDateLog := func() bool{
+		if lastLogTerm == args.LastLogTerm {
+			// compare the log Index
+			return args.LastLogIndex > rf.commitIndex
+		}else{
+			return args.LastLogTerm > lastLogTerm
+		}
+	}
+	
+	if (rf.votedFor == -1 || rf.votedFor == args.CandidateId) && ifCandidateHasUpToDateLog(){
 		DPrintfWithServer(rf, "Voted for candidate raft server %d", args.CandidateId)
 		// Set VotedFor field
 		rf.votedFor = args.CandidateId
@@ -439,9 +458,6 @@ func (rf *Raft) MainLoop() {
 
 // prepartionForLeaderElection prepare things for leader election
 func (rf *Raft) prepartionForLeaderElection() error {
-	rf.mu.Lock()
-	defer rf.mu.Unlock()
-
 	// increase the term
 	rf.curTerm++
 	rf.votedFor = -1
@@ -499,8 +515,9 @@ func (rf *Raft) CandidateToLeader() {
 // turn the status into candidate and request for vote
 func (rf *Raft) StartOrRetryLeaderElection() {
 	DPrintfWithServer(rf, "Function: StartOrRetryLeaderElection")
+	rf.mu.Lock()
 	rf.prepartionForLeaderElection()
-
+	rf.mu.Unlock()
 	// the status below are all Candidate
 	// so sending channel will be processed by the MainLoop
 
@@ -511,18 +528,13 @@ func (rf *Raft) StartOrRetryLeaderElection() {
 
 	// sendRequestVote To all peers
 	raftSnapshot := rf.getCurRfSvcSnapshot()
+	lastLogTerm := checklastLogTerm(raftSnapshot)
+
 	for serverIdx, _ := range rf.peers {
 		// paralell request
 		if serverIdx != rf.me {
 			go func() {
-				// Get the latest term
-				var lastLogTerm int
-				if len(raftSnapshot.log) == 0{
-					lastLogTerm = 0
-				}else{
-					lastLogTerm = raftSnapshot.log[len(raftSnapshot.log)-1].Term
-				}
-				
+				// Get the latest term				
 				reqArgs := &RequestVoteArgs{
 					CandidateId:  raftSnapshot.me,
 					Term:         raftSnapshot.curTerm,
@@ -599,6 +611,17 @@ func (rf *Raft) notifyHeartbeat() {
 	case rf.heartbeatChan <- -1:
 	default:
 	}
+}
+
+// maybe using a Raft Server Field to replace this function
+func  checklastLogTerm(rf *Raft) int{
+	var lastLogTerm int
+	if len(rf.log) == 0{
+		lastLogTerm = 0
+	}else{
+		lastLogTerm = rf.log[len(rf.log)-1].Term
+	}
+	return lastLogTerm
 }
 
 // 50 - 350 random time of Duration
