@@ -515,11 +515,19 @@ func (rf *Raft) StartOrRetryLeaderElection() {
 		// paralell request
 		if serverIdx != rf.me {
 			go func() {
+				// Get the latest term
+				var lastLogTerm int
+				if len(raftSnapshot.log) == 0{
+					lastLogTerm = 0
+				}else{
+					lastLogTerm = raftSnapshot.log[len(raftSnapshot.log)-1].Term
+				}
+				
 				reqArgs := &RequestVoteArgs{
 					CandidateId:  raftSnapshot.me,
 					Term:         raftSnapshot.curTerm,
 					LastLogIndex: raftSnapshot.lastApplied,
-					// LastLogTerm: rf.log,
+					LastLogTerm:  lastLogTerm,
 				}
 				replyStruct := &RequestVoteReply{
 					// anotated because of the encoding/gob rules
@@ -574,10 +582,13 @@ func (rf *Raft) sendHeartBeatToAllPeers() {
 func (rf *Raft) getCurRfSvcSnapshot() *Raft {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
+	logCopy := make([]logEntry,len(rf.log))
+	copy(logCopy,rf.log)
 	rfcpy := &Raft{
 		me:          rf.me,
 		curTerm:     rf.curTerm,
 		lastApplied: rf.lastApplied,
+		log:		 logCopy,
 	}
 	return rfcpy
 }
