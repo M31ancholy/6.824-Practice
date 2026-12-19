@@ -6,9 +6,6 @@ import (
 	"strconv"
 )
 
-// Debugging
-const Debug = true
-
 // topics
 const(
 	RaftHeartbeat = "RaftHeartbeat"
@@ -17,6 +14,9 @@ const(
 )
 
 var topicmap map[string]bool
+
+// Debugging
+const Debug = true
 
 func init(){
 	topicmap = make(map[string]bool)

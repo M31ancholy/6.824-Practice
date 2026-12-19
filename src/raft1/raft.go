@@ -9,6 +9,7 @@ package raft
 
 import (
 	//	"bytes"
+
 	"math/rand"
 	"sync"
 	"sync/atomic"
@@ -46,7 +47,7 @@ type Raft struct {
 	// -1 stands for not sending any vote
 	votedFor int
 	// raft server storage
-	log []logEntry
+	log []LogEntry
 
 	// channels needed
 
@@ -83,7 +84,7 @@ type Raft struct {
 	matchIndex []int
 }
 
-type logEntry struct {
+type LogEntry struct {
 	Term    int
 	Command any
 }
@@ -304,7 +305,7 @@ type AppendEntriesArgs struct {
 	PrevLogTerm int
 	// log entries to store (empty for heartbeat;
 	// may send more than one for efficiency)
-	Entries []logEntry
+	Entries []LogEntry
 	// leader’s commitIndex
 	LeaderCommit int
 }
@@ -317,13 +318,15 @@ type AppendEntriesReply struct {
 	Success bool
 }
 
-// RequestAddAppendEntries process the AppendEntry request
+// RequestAddAppendEntries handles the AppendEntry request
 func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply) {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
-
+	
 	if args.Entries == nil {
 		DPrintfWithServerAndTopic(rf, RaftHeartbeat, "Received HeartBeat From %d", args.LeaderId)
+	} else {
+		DPrintfWithServerAndTopic(rf, RaftLab3B, "Received AppendEntriesRequest From %d", args.LeaderId)
 	}
 
 	// check the term if the term is stale, reject
@@ -354,7 +357,8 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 	// handle the logEntries
 	if args.Entries != nil {
 		rf.log = append(rf.log, args.Entries...)
-		DPrintfWithServerAndTopic(rf, RaftLab3B, "Appended new logentry %+v to raftserver", args.Entries)
+		rf.commitIndex++
+		DPrintfWithServerAndTopic(rf, RaftLab3B, "Appended new logEntry %+v to local", args.Entries)
 	}
 
 	reply.Success = true
@@ -362,7 +366,7 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 }
 
 func (rf *Raft) sendRequestAppendEntries(server int, args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
-	ok := rf.peers[server].Call("Raft.RequestAddAppendEntries", args, reply)
+	ok := rf.peers[server].Call("Raft.RequestAppendEntries", args, reply)
 	return ok
 }
 
@@ -381,8 +385,10 @@ func (rf *Raft) sendHeartBeat(server int, args *AppendEntriesArgs, reply *Append
 // may fail or lose an election.
 //
 // the first return value is the index that the command will appear at
-// if it's ever committed. the second return value is the current
-// term. the third return value is true if this server believes it is
+// if it's ever committed.
+// the second return value is the current
+// term.
+// the third return value is true if this server believes it is
 // the leader.
 // TODO: What if this function is called several times in a second?
 // First we just assume the frequecy is not very high
@@ -393,10 +399,10 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	isLeader := true
 
 	// Your code here (3B).
-	DPrintfWithServerAndTopic(rf,RaftLab3B,"Received command %+v",command)
+	DPrintfWithServerAndTopic(rf, RaftLab3B, "Received command %+v", command)
 	term, isLeader = rf.GetState()
 	if !isLeader {
-		DPrintfWithServerAndTopic(rf,RaftLab3B,"Not leader discard command %+v",command)
+		DPrintfWithServerAndTopic(rf, RaftLab3B, "Not leader discard command %+v", command)
 		return index, term, false
 	}
 
@@ -405,7 +411,8 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	// Append to its own log storage
 	rf.mu.Lock()
 	rfLatestTrm := rf.curTerm
-	rf.log = append(rf.log, logEntry{
+	index = len(rf.log)
+	rf.log = append(rf.log, LogEntry{
 		Term:    rf.curTerm,
 		Command: command,
 	})
@@ -417,7 +424,7 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 		LeaderCommit: rf.commitIndex,
 		PrevLogIndex: rf.commitIndex,
 		PrevLogTerm:  0,
-		Entries:      append(make([]logEntry, 0), logEntry{Term: rf.curTerm, Command: command}),
+		Entries:      append(make([]LogEntry, 0), LogEntry{Term: rf.curTerm, Command: command}),
 	}
 	rf.mu.Unlock()
 	// reset the counter
@@ -431,7 +438,7 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	//
 	// if it is accepted by quorum, then set  rf.commitIndex = len(rf.log)
 
-	// Outer:
+Outer:
 	for {
 		select {
 		case <-tmpReceiveChan:
@@ -443,16 +450,22 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 
 					}
 				}()
+
 				rf.mu.Lock()
 				rf.commitIndex++
+				DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d", command, rf.commitIndex)
 				rf.mu.Unlock()
+				break Outer
 			}
 		// timeout channel
 		case <-time.After(500 * time.Millisecond):
 			return -1, -1, false
 		}
 	}
+	rf.mu.Lock()
 
+	term = rf.curTerm
+	rf.mu.Unlock()
 	return index, term, isLeader
 }
 
@@ -676,19 +689,20 @@ func (rf *Raft) SendHeartBeatToAllPeers() {
 
 // sendHeartBeatToAllPeers should be called without a lock
 func (rf *Raft) SendRequestEntryToAllPeers(leaderTrm int, args AppendEntriesArgs, resChan chan bool) {
-	DPrintfWithServerAndTopic(rf,RaftLab3B,"Sending AppendEntry Arg %+v to All peers to request commit.",args)
+	DPrintfWithServerAndTopic(rf, RaftLab3B, "Sending AppendEntry Arg %+v to All peers to request commit.", args)
 	for serverIdx, _ := range rf.peers {
 		if serverIdx == rf.me {
 			continue
 		}
-		
+
 		go func() {
 			reply := &AppendEntriesReply{
 				// anotated because of the encoding/gob rules
 				// Success: false,
 				// Term: -1,
 			}
-			ok := rf.sendHeartBeat(serverIdx, &AppendEntriesArgs{
+			DPrintfWithServerAndTopic(rf, RaftLab3B, "Sending AppendEntryArgs to server %d, content is %+v", serverIdx, args)
+			ok := rf.sendRequestAppendEntries(serverIdx, &AppendEntriesArgs{
 				Term:         leaderTrm,
 				LeaderId:     args.LeaderId,
 				PrevLogIndex: args.PrevLogIndex,
@@ -700,6 +714,7 @@ func (rf *Raft) SendRequestEntryToAllPeers(leaderTrm int, args AppendEntriesArgs
 				// TODO:resend!
 			}
 			if reply.Success {
+				DPrintfWithServerAndTopic(rf, RaftLab3B, "Got a yes AppendEntry response for entry %+v", args.Entries)
 				resChan <- true
 			}
 
@@ -719,7 +734,7 @@ func (rf *Raft) SendRequestEntryToAllPeers(leaderTrm int, args AppendEntriesArgs
 func (rf *Raft) getCurRfSvcSnapshot() *Raft {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
-	logCopy := make([]logEntry, len(rf.log))
+	logCopy := make([]LogEntry, len(rf.log))
 	copy(logCopy, rf.log)
 	rfcpy := &Raft{
 		me:          rf.me,
@@ -779,7 +794,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.commitIndex = 0
 	rf.lastApplied = 0
 	rf.curTerm = 0
-	rf.log = make([]logEntry, 0)
+	rf.log = make([]LogEntry, 0)
 	rf.status = Follower
 	rf.votedFor = -1
 
