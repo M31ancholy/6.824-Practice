@@ -85,6 +85,8 @@ type Raft struct {
 }
 
 type LogEntry struct {
+	// may not be used... just in case
+	Index 	int
 	Term    int
 	Command any
 }
@@ -357,7 +359,8 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 	// handle the logEntries
 	if args.Entries != nil {
 		rf.log = append(rf.log, args.Entries...)
-		rf.commitIndex++
+		// should not commit here... the leader should notify the follower when a log entry is commited
+		// rf.commitIndex++
 		DPrintfWithServerAndTopic(rf, RaftLab3B, "Appended new logEntry %+v to local", args.Entries)
 	}
 
