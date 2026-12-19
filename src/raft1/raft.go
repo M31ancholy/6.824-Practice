@@ -393,8 +393,10 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	isLeader := true
 
 	// Your code here (3B).
+	DPrintfWithServerAndTopic(rf,RaftLab3B,"Received command %+v",command)
 	term, isLeader = rf.GetState()
 	if !isLeader {
+		DPrintfWithServerAndTopic(rf,RaftLab3B,"Not leader discard command %+v",command)
 		return index, term, false
 	}
 
@@ -674,11 +676,12 @@ func (rf *Raft) SendHeartBeatToAllPeers() {
 
 // sendHeartBeatToAllPeers should be called without a lock
 func (rf *Raft) SendRequestEntryToAllPeers(leaderTrm int, args AppendEntriesArgs, resChan chan bool) {
+	DPrintfWithServerAndTopic(rf,RaftLab3B,"Sending AppendEntry Arg %+v to All peers to request commit.",args)
 	for serverIdx, _ := range rf.peers {
 		if serverIdx == rf.me {
 			continue
 		}
-
+		
 		go func() {
 			reply := &AppendEntriesReply{
 				// anotated because of the encoding/gob rules
@@ -694,7 +697,7 @@ func (rf *Raft) SendRequestEntryToAllPeers(leaderTrm int, args AppendEntriesArgs
 				LeaderCommit: args.LeaderCommit,
 			}, reply)
 			if !ok {
-				// resend!
+				// TODO:resend!
 			}
 			if reply.Success {
 				resChan <- true
