@@ -86,7 +86,7 @@ type Raft struct {
 
 type LogEntry struct {
 	// may not be used... just in case
-	Index 	int
+	Index   int
 	Term    int
 	Command any
 }
@@ -324,7 +324,7 @@ type AppendEntriesReply struct {
 func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply) {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
-	
+
 	if args.Entries == nil {
 		DPrintfWithServerAndTopic(rf, RaftHeartbeat, "Received HeartBeat From %d", args.LeaderId)
 	} else {
@@ -367,6 +367,8 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 	reply.Success = true
 	reply.Term = rf.curTerm
 }
+
+// maybe these two functions can be merged
 
 func (rf *Raft) sendRequestAppendEntries(server int, args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
 	ok := rf.peers[server].Call("Raft.RequestAppendEntries", args, reply)
