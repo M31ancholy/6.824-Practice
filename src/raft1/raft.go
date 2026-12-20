@@ -56,7 +56,7 @@ type Raft struct {
 	heartbeatChan       chan int
 	voteChan            chan bool
 	electionTimeOutChan chan bool
-	applyCh             chan bool
+	applyCh             chan raftapi.ApplyMsg
 	appplyResCh         chan bool
 
 	// volatile properties
@@ -807,7 +807,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.heartbeatChan = make(chan int)
 	rf.voteChan = make(chan bool)
 	rf.electionTimeOutChan = make(chan bool)
-	rf.applyCh = make(chan bool)
+	rf.applyCh = applyCh
 	rf.appplyResCh = make(chan bool)
 	// initialize from state persisted before a crash
 	rf.readPersist(persister.ReadRaftState())

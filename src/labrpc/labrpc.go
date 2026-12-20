@@ -49,15 +49,18 @@ package labrpc
 //   pass svc to srv.AddService()
 //
 
-import "6.5840/labgob"
-import "bytes"
-import "reflect"
-import "sync"
-import "log"
-import "strings"
-import "math/rand"
-import "time"
-import "sync/atomic"
+import (
+	"6.5840/labgob"
+	"bytes"
+	"reflect"
+	"sync"
+	"log"
+	"strings"
+	"math/rand"
+	"time"
+	"sync/atomic"
+)
+
 
 const (
 	SHORTDELAY = 27   // ms
