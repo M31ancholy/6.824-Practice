@@ -360,8 +360,16 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 	if args.Entries != nil {
 		rf.log = append(rf.log, args.Entries...)
 		// should not commit here... the leader should notify the follower when a log entry is commited
-		// rf.commitIndex++
+		rf.commitIndex++
+		rf.lastApplied++
+		rf.applyCh <- raftapi.ApplyMsg{
+			CommandValid: true,
+			CommandIndex: len(rf.log)-1,
+			// just for now
+			Command: args.Entries[0].Command,
+		}
 		DPrintfWithServerAndTopic(rf, RaftLab3B, "Appended new logEntry %+v to local", args.Entries)
+		DPrintfWithServerAndTopic(rf, RaftLab3B, "Current State is %+v", rf)
 	}
 
 	reply.Success = true
@@ -416,20 +424,21 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	// Append to its own log storage
 	rf.mu.Lock()
 	rfLatestTrm := rf.curTerm
-	index = len(rf.log)
 	rf.log = append(rf.log, LogEntry{
 		Term:    rf.curTerm,
 		Command: command,
 	})
+	index = len(rf.log)
 	rf.lastApplied = len(rf.log)
 	// TODO: better set these values
+	entriesToAppend :=  append(make([]LogEntry, 0), LogEntry{Index: 0,Term: rf.curTerm, Command: command})
 	reqAppendEntryArg := &AppendEntriesArgs{
 		Term:         rf.curTerm,
 		LeaderId:     rf.me,
 		LeaderCommit: rf.commitIndex,
 		PrevLogIndex: rf.commitIndex,
 		PrevLogTerm:  0,
-		Entries:      append(make([]LogEntry, 0), LogEntry{Term: rf.curTerm, Command: command}),
+		Entries:     entriesToAppend,
 	}
 	rf.mu.Unlock()
 	// reset the counter
@@ -458,7 +467,12 @@ Outer:
 
 				rf.mu.Lock()
 				rf.commitIndex++
-				DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d", command, rf.commitIndex)
+				rf.applyCh <- raftapi.ApplyMsg{
+					CommandValid: true,
+					CommandIndex: rf.commitIndex,
+					Command: command,
+				}
+				DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,current STATE is %+v", command, rf.commitIndex,rf)
 				rf.mu.Unlock()
 				break Outer
 			}
@@ -471,7 +485,9 @@ Outer:
 
 	term = rf.curTerm
 	rf.mu.Unlock()
-	return index, term, isLeader
+	DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader returning index:%d,term:%d,isleader: %t", index,term,isLeader)
+	
+	return 0, term, isLeader
 }
 
 func (rf *Raft) MainLoop() {

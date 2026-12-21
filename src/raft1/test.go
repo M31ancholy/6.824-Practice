@@ -263,6 +263,8 @@ func (ts *Test) nCommitted(index int) (int, any) {
 		cmd1, ok := rs.entry(index)
 		if !ok{
 			tester.AnnotateCheckerFailure("server "+strconv.Itoa(idx)+" entry "+strconv.Itoa(index)+" not found in serverlog","unmatched committed values")
+		}else{
+			tester.AnnotateCheckerSuccess("server "+strconv.Itoa(idx)+" entry "+strconv.Itoa(index)+" is "+strconv.Itoa(cmd1.(int))+" in serverlog","unmatched committed values")
 		}
 		if ok {
 			if count > 0 && cmd != cmd1 {
