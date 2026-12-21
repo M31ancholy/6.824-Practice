@@ -362,6 +362,7 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 		// should not commit here... the leader should notify the follower when a log entry is commited
 		rf.commitIndex++
 		rf.lastApplied++
+		// tell the checker to sync message
 		rf.applyCh <- raftapi.ApplyMsg{
 			CommandValid: true,
 			CommandIndex: len(rf.log)-1,
@@ -467,6 +468,7 @@ Outer:
 
 				rf.mu.Lock()
 				rf.commitIndex++
+				// tell the checker to sync message
 				rf.applyCh <- raftapi.ApplyMsg{
 					CommandValid: true,
 					CommandIndex: rf.commitIndex,
