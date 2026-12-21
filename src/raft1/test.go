@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"math/rand"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -253,14 +254,16 @@ func (ts *Test) nCommitted(index int) (int, any) {
 
 	count := 0
 	var cmd any = nil
-	for _, rs := range ts.srvs {
+	for idx, rs := range ts.srvs {
 		if rs.applyErr != "" {
 			tester.AnnotateCheckerFailure("apply error", rs.applyErr)
 			ts.t.Fatal(rs.applyErr)
 		}
 
 		cmd1, ok := rs.entry(index)
-
+		if !ok{
+			tester.AnnotateCheckerFailure("server "+strconv.Itoa(idx)+" entry "+strconv.Itoa(index)+" not found in serverlog","unmatched committed values")
+		}
 		if ok {
 			if count > 0 && cmd != cmd1 {
 				text := fmt.Sprintf("committed values at index %v do not match (%v != %v)",
