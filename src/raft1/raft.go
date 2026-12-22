@@ -365,7 +365,7 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 		// tell the checker to sync message
 		rf.applyCh <- raftapi.ApplyMsg{
 			CommandValid: true,
-			CommandIndex: len(rf.log)-1,
+			CommandIndex: len(rf.log) - 1,
 			// just for now
 			Command: args.Entries[0].Command,
 		}
@@ -432,14 +432,14 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	index = len(rf.log)
 	rf.lastApplied = len(rf.log)
 	// TODO: better set these values
-	entriesToAppend :=  append(make([]LogEntry, 0), LogEntry{Index: 0,Term: rf.curTerm, Command: command})
+	entriesToAppend := append(make([]LogEntry, 0), LogEntry{Index: 0, Term: rf.curTerm, Command: command})
 	reqAppendEntryArg := &AppendEntriesArgs{
 		Term:         rf.curTerm,
 		LeaderId:     rf.me,
 		LeaderCommit: rf.commitIndex,
 		PrevLogIndex: rf.commitIndex,
 		PrevLogTerm:  0,
-		Entries:     entriesToAppend,
+		Entries:      entriesToAppend,
 	}
 	rf.mu.Unlock()
 	// reset the counter
@@ -472,9 +472,9 @@ Outer:
 				rf.applyCh <- raftapi.ApplyMsg{
 					CommandValid: true,
 					CommandIndex: rf.commitIndex,
-					Command: command,
+					Command:      command,
 				}
-				DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,current STATE is %+v", command, rf.commitIndex,rf)
+				DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,current STATE is %+v", command, rf.commitIndex, rf)
 				rf.mu.Unlock()
 				break Outer
 			}
@@ -487,8 +487,8 @@ Outer:
 
 	term = rf.curTerm
 	rf.mu.Unlock()
-	DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader returning index:%d,term:%d,isleader: %t", index,term,isLeader)
-	
+	DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader returning index:%d,term:%d,isleader: %t", index, term, isLeader)
+
 	return 0, term, isLeader
 }
 
@@ -802,7 +802,7 @@ func randomizedTime2() time.Duration {
 // have the same order.
 // persister is a place for this server to
 // save its persistent state, and also initially holds the most
-// recent saved state, if any. 
+// recent saved state, if any.
 // applyCh is a channel on which the
 // tester or service expects Raft to send ApplyMsg messages.
 // Make() must return quickly, so it should start goroutines
@@ -816,10 +816,17 @@ func Make(peers []*labrpc.ClientEnd, me int,
 
 	// Your initialization code here (3A, 3B, 3C).
 	// 3A
+
+	// because it is zero indexed, we should insert dummy logs to make sure that all the things are synced
 	rf.commitIndex = 0
 	rf.lastApplied = 0
 	rf.curTerm = 0
 	rf.log = make([]LogEntry, 0)
+	rf.log = append(rf.log,LogEntry{
+		Index: 0,
+		Term: 0,
+		Command: 0,
+	})
 	rf.status = Follower
 	rf.votedFor = -1
 
