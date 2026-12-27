@@ -365,12 +365,12 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 		// tell the checker to sync message
 		rf.applyCh <- raftapi.ApplyMsg{
 			CommandValid: true,
-			CommandIndex: len(rf.log) - 1,
+			CommandIndex: args.Entries[0].Index,
 			// just for now
 			Command: args.Entries[0].Command,
 		}
 		DPrintfWithServerAndTopic(rf, RaftLab3B, "Appended new logEntry %+v to local", args.Entries)
-		DPrintfWithServerAndTopic(rf, RaftLab3B, "Current State is %+v", rf)
+		// DPrintfWithServerAndTopic(rf, RaftLab3B, "Current State is %+v", rf)
 	}
 
 	reply.Success = true
@@ -425,14 +425,19 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	// Append to its own log storage
 	rf.mu.Lock()
 	rfLatestTrm := rf.curTerm
+	tmp := len(rf.log)
 	rf.log = append(rf.log, LogEntry{
+		Index: tmp,
 		Term:    rf.curTerm,
 		Command: command,
 	})
 	index = len(rf.log)
 	rf.lastApplied = len(rf.log)
 	// TODO: better set these values
-	entriesToAppend := append(make([]LogEntry, 0), LogEntry{Index: 0, Term: rf.curTerm, Command: command})
+	entriesToAppend := append(make([]LogEntry, 0), LogEntry{
+		Index:   index,
+		Term:    rf.curTerm,
+		Command: command})
 	reqAppendEntryArg := &AppendEntriesArgs{
 		Term:         rf.curTerm,
 		LeaderId:     rf.me,
@@ -489,7 +494,7 @@ Outer:
 	rf.mu.Unlock()
 	DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader returning index:%d,term:%d,isleader: %t", index, term, isLeader)
 
-	return 0, term, isLeader
+	return index, term, isLeader
 }
 
 func (rf *Raft) MainLoop() {
@@ -815,16 +820,16 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.me = me
 
 	// Your initialization code here (3A, 3B, 3C).
-	// 3A
 
+	// 3A
 	// because it is zero indexed, we should insert dummy logs to make sure that all the things are synced
 	rf.commitIndex = 0
 	rf.lastApplied = 0
 	rf.curTerm = 0
 	rf.log = make([]LogEntry, 0)
-	rf.log = append(rf.log,LogEntry{
-		Index: 0,
-		Term: 0,
+	rf.log = append(rf.log, LogEntry{
+		Index:   0,
+		Term:    0,
 		Command: 0,
 	})
 	rf.status = Follower

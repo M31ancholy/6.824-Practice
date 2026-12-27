@@ -50,17 +50,17 @@ package labrpc
 //
 
 import (
-	"6.5840/labgob"
 	"bytes"
-	"reflect"
-	"sync"
 	"log"
-	"strings"
 	"math/rand"
-	"time"
+	"reflect"
+	"strings"
+	"sync"
 	"sync/atomic"
-)
+	"time"
 
+	"6.5840/labgob"
+)
 
 const (
 	SHORTDELAY = 27   // ms
