@@ -7,10 +7,10 @@ import (
 )
 
 // topics
-const(
+const (
 	RaftHeartbeat = "RaftHeartbeat"
-	RaftLab3A = "RaftLab3A"
-	RaftLab3B = "RaftLab3B"
+	RaftLab3A     = "RaftLab3A"
+	RaftLab3B     = "RaftLab3B"
 )
 
 var topicmap map[string]bool
@@ -18,7 +18,7 @@ var topicmap map[string]bool
 // Debugging
 const Debug = true
 
-func init(){
+func init() {
 	topicmap = make(map[string]bool)
 	topicmap[RaftHeartbeat] = false
 	topicmap[RaftLab3A] = false
@@ -39,9 +39,9 @@ func DPrintfWithServer(rf *Raft, format string, a ...interface{}) {
 	}
 }
 
-func DPrintfWithServerAndTopic(rf *Raft,topic string, format string, a ...interface{}) {
+func DPrintfWithServerAndTopic(rf *Raft, topic string, format string, a ...interface{}) {
 	topicEnabled := topicmap[topic]
-	if Debug && topicEnabled{
+	if Debug && topicEnabled {
 		str := fmt.Sprintf(format, a...)
 		finalString := "Raft Server:" + strconv.Itoa(rf.me) + ": " + str
 		log.Print(finalString)
