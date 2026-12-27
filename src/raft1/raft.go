@@ -425,39 +425,36 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	// Append to its own log storage
 	rf.mu.Lock()
 	rfLatestTrm := rf.curTerm
-	tmp := len(rf.log)
+	index = len(rf.log)
 	rf.log = append(rf.log, LogEntry{
-		Index: tmp,
-		Term:    rf.curTerm,
+		Index:   index,
+		Term:    rfLatestTrm,
 		Command: command,
 	})
-	index = len(rf.log)
-	rf.lastApplied = len(rf.log)
 	// TODO: better set these values
 	entriesToAppend := append(make([]LogEntry, 0), LogEntry{
 		Index:   index,
-		Term:    rf.curTerm,
-		Command: command})
+		Term:    rfLatestTrm,
+		Command: command,
+	})
 	reqAppendEntryArg := &AppendEntriesArgs{
-		Term:         rf.curTerm,
+		Term:         rfLatestTrm,
 		LeaderId:     rf.me,
 		LeaderCommit: rf.commitIndex,
-		PrevLogIndex: rf.commitIndex,
-		PrevLogTerm:  0,
+		PrevLogIndex: index-1,
+		PrevLogTerm:  rf.log[index-1].Term,
 		Entries:      entriesToAppend,
 	}
 	rf.mu.Unlock()
+	
 	// reset the counter
 	rf.commitCount.Store(0)
 	// Create a channel to receive
 	// ask the followers to add the log
-	go rf.SendRequestEntryToAllPeers(rfLatestTrm, *reqAppendEntryArg, tmpReceiveChan)
+	go rf.SendRequestEntryToAllPeers(*reqAppendEntryArg, tmpReceiveChan)
 
 	// waiting for Result
-	//
-	//
 	// if it is accepted by quorum, then set  rf.commitIndex = len(rf.log)
-
 Outer:
 	for {
 		select {
@@ -465,6 +462,7 @@ Outer:
 			rf.commitCount.Add(1)
 			if rf.commitCount.Load() > int64(len(rf.peers)/2) {
 				// open a goroutine to receive all other channel
+				// TODO to retry indefinitely
 				go func() {
 					for <-tmpReceiveChan {
 
@@ -474,26 +472,26 @@ Outer:
 				rf.mu.Lock()
 				rf.commitIndex++
 				// tell the checker to sync message
+				DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,current STATE is %+v", command, rf.commitIndex, rf)
 				rf.applyCh <- raftapi.ApplyMsg{
 					CommandValid: true,
-					CommandIndex: rf.commitIndex,
+					CommandIndex: index,
 					Command:      command,
 				}
-				DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,current STATE is %+v", command, rf.commitIndex, rf)
 				rf.mu.Unlock()
 				break Outer
 			}
 		// timeout channel
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(1000 * time.Millisecond):
 			return -1, -1, false
 		}
 	}
+	
 	rf.mu.Lock()
-
 	term = rf.curTerm
 	rf.mu.Unlock()
+	
 	DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader returning index:%d,term:%d,isleader: %t", index, term, isLeader)
-
 	return index, term, isLeader
 }
 
@@ -716,7 +714,7 @@ func (rf *Raft) SendHeartBeatToAllPeers() {
 }
 
 // sendHeartBeatToAllPeers should be called without a lock
-func (rf *Raft) SendRequestEntryToAllPeers(leaderTrm int, args AppendEntriesArgs, resChan chan bool) {
+func (rf *Raft) SendRequestEntryToAllPeers(args AppendEntriesArgs, resChan chan bool) {
 	DPrintfWithServerAndTopic(rf, RaftLab3B, "Sending AppendEntry Arg %+v to All peers to request commit.", args)
 	for serverIdx, _ := range rf.peers {
 		if serverIdx == rf.me {
@@ -731,7 +729,7 @@ func (rf *Raft) SendRequestEntryToAllPeers(leaderTrm int, args AppendEntriesArgs
 			}
 			DPrintfWithServerAndTopic(rf, RaftLab3B, "Sending AppendEntryArgs to server %d, content is %+v", serverIdx, args)
 			ok := rf.sendRequestAppendEntries(serverIdx, &AppendEntriesArgs{
-				Term:         leaderTrm,
+				Term:         args.Term,
 				LeaderId:     args.LeaderId,
 				PrevLogIndex: args.PrevLogIndex,
 				PrevLogTerm:  args.PrevLogIndex,
@@ -741,6 +739,7 @@ func (rf *Raft) SendRequestEntryToAllPeers(leaderTrm int, args AppendEntriesArgs
 			if !ok {
 				// TODO:resend!
 			}
+			// TODO: term is not handled
 			if reply.Success {
 				DPrintfWithServerAndTopic(rf, RaftLab3B, "Got a yes AppendEntry response for entry %+v", args.Entries)
 				resChan <- true
