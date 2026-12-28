@@ -472,7 +472,7 @@ Outer:
 				rf.mu.Lock()
 				rf.commitIndex++
 				// tell the checker to sync message
-				DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,current STATE is %+v", command, rf.commitIndex, rf)
+				DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,curLogs are %+v ", command, rf.commitIndex,rf.log)
 				rf.applyCh <- raftapi.ApplyMsg{
 					CommandValid: true,
 					CommandIndex: index,

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"6.5840/raftapi"
-	"6.5840/tester1"
+	tester "6.5840/tester1"
 )
 
 type Test struct {
@@ -261,10 +261,10 @@ func (ts *Test) nCommitted(index int) (int, any) {
 		}
 
 		cmd1, ok := rs.entry(index)
-		if !ok{
-			tester.AnnotateCheckerFailure("server "+strconv.Itoa(idx)+" entry "+strconv.Itoa(index)+" not found in serverlog","unmatched committed values")
-		}else{
-			tester.AnnotateCheckerSuccess("server "+strconv.Itoa(idx)+" entry "+strconv.Itoa(index)+" is "+strconv.Itoa(cmd1.(int))+" in serverlog","unmatched committed values")
+		if !ok {
+			tester.AnnotateCheckerFailure("server "+strconv.Itoa(idx)+" entry "+strconv.Itoa(index)+" not found in serverlog", "unmatched committed values")
+		} else {
+			tester.AnnotateCheckerSuccess("server "+strconv.Itoa(idx)+" entry "+strconv.Itoa(index)+" in serverlog", "matched committed values")
 		}
 		if ok {
 			if count > 0 && cmd != cmd1 {
