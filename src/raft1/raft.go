@@ -454,7 +454,7 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	go rf.SendRequestEntryToAllPeers(*reqAppendEntryArg, tmpReceiveChan)
 
 	// waiting for Result
-	// if it is accepted by quorum, then set  rf.commitIndex = len(rf.log)
+	// if it is accepted by quorum
 Outer:
 	for {
 		select {
