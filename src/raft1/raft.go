@@ -448,7 +448,7 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	rf.mu.Unlock()
 	
 	// reset the counter
-	rf.commitCount.Store(0)
+	rf.commitCount.Store(1)
 	// Create a channel to receive
 	// ask the followers to add the log
 	go rf.SendRequestEntryToAllPeers(*reqAppendEntryArg, tmpReceiveChan)
@@ -684,6 +684,7 @@ func (rf *Raft) StartOrRetryLeaderElection() {
 // SendHeartBeatToAllPeers should be called without a lock
 func (rf *Raft) SendHeartBeatToAllPeers() {
 	raftSnapshot := rf.getCurRfSvcSnapshot()
+	DPrintfWithServerAndTopic(rf,RaftHeartbeat,"leader sending heartbeat to all followers")
 	for serverIdx, _ := range rf.peers {
 		if serverIdx == rf.me {
 			continue
