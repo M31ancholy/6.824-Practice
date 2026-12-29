@@ -22,7 +22,7 @@ func init() {
 	topicmap = make(map[string]bool)
 	topicmap[RaftHeartbeat] = true
 	topicmap[RaftLab3A] = true
-	topicmap[RaftLab3B] = false
+	topicmap[RaftLab3B] = true
 }
 
 func DPrintf(format string, a ...interface{}) {

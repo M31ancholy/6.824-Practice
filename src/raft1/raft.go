@@ -404,7 +404,8 @@ func (rf *Raft) sendHeartBeat(server int, args *AppendEntriesArgs, reply *Append
 // term.
 // the third return value is true if this server believes it is
 // the leader.
-// TODO: What if this function is called several times in a second?
+
+// TODO : What if this function is called several times in a second?
 // First we just assume the frequecy is not very high
 // The Entrance for client Request
 func (rf *Raft) Start(command any) (int, int, bool) {
@@ -419,7 +420,7 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 		DPrintfWithServerAndTopic(rf, RaftLab3B, "Not leader discard command %+v", command)
 		return index, term, false
 	}
-
+	DPrintfWithServerAndTopic(rf, RaftLab3B, "is leader start processing command %+v", command)
 	tmpReceiveChan := make(chan bool)
 
 	// Append to its own log storage
@@ -441,56 +442,59 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 		Term:         rfLatestTrm,
 		LeaderId:     rf.me,
 		LeaderCommit: rf.commitIndex,
-		PrevLogIndex: index-1,
+		PrevLogIndex: index - 1,
 		PrevLogTerm:  rf.log[index-1].Term,
 		Entries:      entriesToAppend,
 	}
 	rf.mu.Unlock()
-	
+
 	// reset the counter
 	rf.commitCount.Store(1)
 	// Create a channel to receive
 	// ask the followers to add the log
 	go rf.SendRequestEntryToAllPeers(*reqAppendEntryArg, tmpReceiveChan)
 
-	// waiting for Result
-	// if it is accepted by quorum
-Outer:
-	for {
-		select {
-		case <-tmpReceiveChan:
-			rf.commitCount.Add(1)
-			if rf.commitCount.Load() > int64(len(rf.peers)/2) {
-				// open a goroutine to receive all other channel
-				// TODO to retry indefinitely
-				go func() {
-					for <-tmpReceiveChan {
+	go func() {
+		// waiting for Result
+		// if it is accepted by quorum
+	Outer:
+		for {
+			select {
+			case <-tmpReceiveChan:
+				rf.commitCount.Add(1)
+				if rf.commitCount.Load() > int64(len(rf.peers)/2) {
+					// open a goroutine to receive all other channel
+					// TODO to retry indefinitely
+					go func() {
+						for <-tmpReceiveChan {
 
+						}
+					}()
+
+					rf.mu.Lock()
+					rf.commitIndex++
+					// tell the checker to sync message
+					DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,curLogs are %+v ", command, rf.commitIndex, rf.log)
+					rf.applyCh <- raftapi.ApplyMsg{
+						CommandValid: true,
+						CommandIndex: index,
+						Command:      command,
 					}
-				}()
-
-				rf.mu.Lock()
-				rf.commitIndex++
-				// tell the checker to sync message
-				DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,curLogs are %+v ", command, rf.commitIndex,rf.log)
-				rf.applyCh <- raftapi.ApplyMsg{
-					CommandValid: true,
-					CommandIndex: index,
-					Command:      command,
+					rf.mu.Unlock()
+					break Outer
 				}
-				rf.mu.Unlock()
-				break Outer
+				// timeout channel
+				// case <-time.After(1000 * time.Millisecond):
+				// 	return -1, -1, false
+				// }
 			}
-		// timeout channel
-		case <-time.After(1000 * time.Millisecond):
-			return -1, -1, false
 		}
-	}
-	
-	rf.mu.Lock()
-	term = rf.curTerm
-	rf.mu.Unlock()
-	
+	}()
+
+	// rf.mu.Lock()
+	// term = rf.curTerm
+	// rf.mu.Unlock()
+
 	DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader returning index:%d,term:%d,isleader: %t", index, term, isLeader)
 	return index, term, isLeader
 }
@@ -684,7 +688,7 @@ func (rf *Raft) StartOrRetryLeaderElection() {
 // SendHeartBeatToAllPeers should be called without a lock
 func (rf *Raft) SendHeartBeatToAllPeers() {
 	raftSnapshot := rf.getCurRfSvcSnapshot()
-	DPrintfWithServerAndTopic(rf,RaftHeartbeat,"leader sending heartbeat to all followers")
+	DPrintfWithServerAndTopic(rf, RaftHeartbeat, "leader sending heartbeat to all followers")
 	for serverIdx, _ := range rf.peers {
 		if serverIdx == rf.me {
 			continue

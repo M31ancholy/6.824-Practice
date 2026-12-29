@@ -215,15 +215,18 @@ func TestFollowerFailure3B(t *testing.T) {
 	ts.g.DisconnectAll((leader2 + 2) % servers)
 	tester.AnnotateConnection(ts.g.GetConnected())
 
-	tester.AnnotateInfo("ask leader2: "+strconv.Itoa(leader2)+" Start","info")
+	tester.AnnotateInfo("Tester ask Leader2: "+strconv.Itoa(leader2)+" Start","info")
+	
+	// submit a command.
+	index, _, ok := ts.srvs[leader2].rfsrv.Start(104)
+	tester.AnnotateInfo("Leader2: "+strconv.Itoa(leader2)+" dont think it is a leader","info")
+	
 	_, isLeader := ts.srvs[leader2].rfsrv.GetState()
 	if isLeader{
 		tester.AnnotateInfo("Leader2: "+strconv.Itoa(leader2)+" thinks it is a leader","info")
 	}else{
 		tester.AnnotateInfo("Leader2: "+strconv.Itoa(leader2)+" thinks it is NOT a leader","info")
 	}
-	// submit a command.
-	index, _, ok := ts.srvs[leader2].rfsrv.Start(104)
 	if ok != true {
 		t.Fatalf("leader rejected Start()")
 	}
