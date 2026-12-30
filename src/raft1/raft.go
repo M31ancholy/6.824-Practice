@@ -465,6 +465,7 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 				if rf.commitCount.Load() > int64(len(rf.peers)/2) {
 					// open a goroutine to receive all other channel
 					// TODO to retry indefinitely
+					//  retry indefinitely is the foundation for the receiver to receive command in order
 					go func() {
 						for <-tmpReceiveChan {
 
