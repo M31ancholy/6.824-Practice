@@ -475,6 +475,7 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 					rf.commitIndex++
 					// tell the checker to sync message
 					DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,curLogs are %+v ", command, rf.commitIndex, rf.log)
+					rf.lastApplied++
 					rf.applyCh <- raftapi.ApplyMsg{
 						CommandValid: true,
 						CommandIndex: index,
