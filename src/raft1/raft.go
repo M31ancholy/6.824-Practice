@@ -749,6 +749,7 @@ func (rf *Raft) SendRequestEntryToAllPeers(args AppendEntriesArgs, resChan chan 
 			for {
 				// update the raft servers status(because these will try indefinitely)
 				// better set other options
+				// TODO
 				rf.mu.Lock()
 				args.Term = rf.curTerm
 				args.LeaderCommit = rf.commitIndex
