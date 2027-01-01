@@ -635,10 +635,10 @@ func (rf *Raft) LeaderToFollower(term int) {
 		rf.curTerm = term
 		rf.votedFor = -1
 		rf.status = Follower
-		DPrintfWithServerAndTopic(rf, RaftLab3A, "Function: Candidate to follower and updated the rf.curTerm to %d", rf.curTerm)
+		DPrintfWithServerAndTopic(rf, RaftLab3A, "Function: Leader to follower and updated the rf.curTerm to %d", rf.curTerm)
 	} else {
 		rf.status = Follower
-		DPrintfWithServerAndTopic(rf, RaftLab3A, "Function: Candidate to follower")
+		DPrintfWithServerAndTopic(rf, RaftLab3A, "Function: Leader to follower")
 	}
 }
 
@@ -688,7 +688,7 @@ func (rf *Raft) StartOrRetryLeaderElection() {
 				if ok {
 					DPrintfWithServerAndTopic(rf, RaftLab3A, "Received Vote from raft server %d, result is %t，term received is %d", serverIdx, replyStruct.VoteGranted, replyStruct.Term)
 				} else {
-					DPrintfWithServerAndTopic(rf, RaftLab3A, "Received Vote failed to send to server %d", serverIdx)
+					DPrintfWithServerAndTopic(rf, RaftLab3A, "The vote failed to send to server %d", serverIdx)
 				}
 				if ok && replyStruct.VoteGranted {
 					rf.voteChan <- true
@@ -747,6 +747,14 @@ func (rf *Raft) SendRequestEntryToAllPeers(args AppendEntriesArgs, resChan chan 
 			firstTry := false
 			// Indefinitely Retry
 			for {
+				// update the raft servers status(because these will try indefinitely)
+				// better set other options
+				rf.mu.Lock()
+				args.Term = rf.curTerm
+				args.LeaderCommit = rf.commitIndex
+				rf.mu.Unlock()
+
+				
 				reply := &AppendEntriesReply{
 					// anotated because of the encoding/gob rules
 					// Success: false,
