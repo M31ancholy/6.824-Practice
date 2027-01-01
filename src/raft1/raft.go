@@ -494,7 +494,7 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	go func() {
 		// waiting for Result
 		// if it is accepted by quorum
-		for <- tmpReceiveChan {
+		for <-tmpReceiveChan {
 			tmpCommitCount.Add(1)
 			if tmpCommitCount.Load() > int64(len(rf.peers)/2) {
 				// open a goroutine to receive all other channel
@@ -508,14 +508,18 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 				rf.mu.Lock()
 				// FIXME this impl is flawed
 				// should read paper §5.3 §5.4
-				rf.commitIndex++
-				// tell the checker to sync message
-				DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,curLogs are %+v ", command, rf.commitIndex, rf.log)
-				rf.applyCh <- raftapi.ApplyMsg{
-					CommandValid: true,
-					CommandIndex: index,
-					Command:      command,
+				prevCommitIndex := rf.commitIndex
+				rf.commitIndex = max(rf.commitIndex, index)
+
+				for idx := prevCommitIndex; idx <= min(len(rf.log)-1, rf.commitIndex); idx++ {
+					DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,curLogs are %+v ", command, rf.commitIndex, rf.log)
+					rf.applyCh <- raftapi.ApplyMsg{
+						CommandValid: true,
+						CommandIndex: rf.log[idx].Index,
+						Command:      rf.log[idx].Command,
+					}
 				}
+				// tell the checker to sync message
 				rf.mu.Unlock()
 			}
 		}
