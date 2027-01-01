@@ -174,9 +174,10 @@ type RequestVoteArgs struct {
 	CandidateId int
 
 	// candidate related info
-
+	// index of candidate’s last log entry
 	LastLogIndex int
-	LastLogTerm  int
+	// term of candidate’s last log entry
+	LastLogTerm int
 }
 
 // example RequestVote RPC reply structure.
@@ -361,29 +362,47 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 	rf.status = Follower
 	rf.heartbeatChan <- -1
 
-	// handle the logEntries
+	// handle the LogEntries
 	if args.Entries != nil {
-		// check if the log is in order, if not, reject (assume that there is only one log)
-		if args.Entries[0].Index != rf.lastApplied+1 {
-			DPrintfWithServerAndTopic(rf, RaftLab3B, "Log from %d comes not in order, the Entry is %+v", args.LeaderId, args.Entries)
+		// to check if we should accept the AppendEntry, we can use PrevlogIndex and PrevLogTerm to verify
+		// the goal is to keep the logs in order
+		rfLatestIndex := len(rf.log) - 1
+		// Reply false if log doesn’t contain an entry at prevLogIndex
+		// whose term matches prevLogTerm
+		if args.PrevLogIndex > rfLatestIndex || rf.log[args.PrevLogIndex].Term != args.PrevLogTerm{
 			reply.Success = false
 			reply.Term = rf.curTerm
 			return
 		}
-		DPrintfWithServerAndTopic(rf, RaftLab3B, "Log from %d comes in order, Apply the Entry %+v", args.LeaderId, args.Entries)
-		rf.log = append(rf.log, args.Entries...)
-		// should not commit here... the leader should notify the follower when a log entry is commited
-		// rf.commitIndex++
-		rf.lastApplied++
-		// tell the checker to sync message
-		rf.applyCh <- raftapi.ApplyMsg{
-			CommandValid: true,
-			CommandIndex: args.Entries[0].Index,
-			// just for now
-			Command: args.Entries[0].Command,
+	
+		// If an existing entry conflicts with a new one (same index
+		// but different terms), delete the existing entry and all that
+		// follow it
+		if rfLatestIndex >= args.Entries[0].Index {
+			if rf.log[args.Entries[0].Index].Term != args.Entries[0].Term {
+				// remove the target log and the logs afterwards
+				rf.log = rf.log[:args.Entries[0].Index+1]
+			} else {
+				// TODO: multiple AppendEntries not handled, maybe needing further checking
+				goto EndAppendLog
+			}
 		}
-		DPrintfWithServerAndTopic(rf, RaftLab3B, "Appended new logEntry %+v to local", args.Entries)
-		// DPrintfWithServerAndTopic(rf, RaftLab3B, "Current State is %+v", rf)
+		rf.log = append(rf.log, args.Entries...)
+	EndAppendLog:
+
+		// If leaderCommit > commitIndex, set commitIndex =	min(leaderCommit, index of last new entry)
+		if args.LeaderCommit > rf.commitIndex {
+			prevCommitIdx := rf.commitIndex
+			rf.commitIndex = min(args.LeaderCommit, len(rf.log)-1)
+			// tell the applych these newly commited log
+			for idx := prevCommitIdx + 1; idx <= min(len(rf.log)-1, rf.commitIndex); idx++ {
+				rf.applyCh <- raftapi.ApplyMsg{
+					CommandValid: true,
+					CommandIndex: rf.log[idx].Index,
+					Command:      rf.log[idx].Command,
+				}
+			}
+		}
 	}
 	reply.Success = true
 	reply.Term = rf.curTerm
@@ -489,10 +508,10 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 					}()
 
 					rf.mu.Lock()
+					// the leader should notify the follower when a log entry is commited
 					rf.commitIndex++
 					// tell the checker to sync message
 					DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,curLogs are %+v ", command, rf.commitIndex, rf.log)
-					rf.lastApplied++
 					rf.applyCh <- raftapi.ApplyMsg{
 						CommandValid: true,
 						CommandIndex: index,
