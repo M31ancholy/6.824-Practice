@@ -18,6 +18,7 @@ var topicmap map[string]bool
 // Debugging
 const Debug = true
 
+// log toggles
 func init() {
 	topicmap = make(map[string]bool)
 	topicmap[RaftHeartbeat] = false

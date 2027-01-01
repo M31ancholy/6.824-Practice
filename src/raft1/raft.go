@@ -32,7 +32,7 @@ const (
 // A Go object implementing a single Raft peer.
 type Raft struct {
 	// these are four properties that wont be constantly changed
-	mu        sync.RWMutex          // Lock to protect shared access to this peer's state
+	mu        sync.RWMutex        // Lock to protect shared access to this peer's state
 	peers     []*labrpc.ClientEnd // RPC end points of all peers
 	persister *tester.Persister   // Object to hold this peer's persisted state
 	me        int                 // this peer's index into peers[]
@@ -214,18 +214,17 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 		rf.status = Follower
 		// rf.heartbeatChan <- true
 		rf.notifyHeartbeat()
-		DPrintfWithServerAndTopic(rf, RaftLab3A, "Received RequestVote higher term, turned into follower")
+		DPrintfWithServerAndTopic(rf, RaftLab3A, "Received RequestVote higher term %d, turned into follower", args.Term)
 		rf.curTerm = args.Term
 		// when the term goes up votedFor must be reset
 		rf.votedFor = -1
 	}
-
 	reply.Term = rf.curTerm
+
 	// if votedFor is null or candidateId, and candidate’s log is at
 	// least as up-to-date as receiver’s log, grant vote
 	// the or statement is maybe for some network retry
-	// TODO: potential failure
-
+	//
 	// add check if the log is up to date
 	// Raft determines which of two logs is more up-to-date
 	// by comparing the index and term of the last entries in the
@@ -239,7 +238,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	ifCandidateHasUpToDateLog := func() bool {
 		if lastLogTerm == args.LastLogTerm {
 			// compare the log Index
-			return args.LastLogIndex >= rf.commitIndex
+			return args.LastLogIndex >= len(rf.log)-1
 		} else {
 			return args.LastLogTerm > lastLogTerm
 		}
@@ -259,6 +258,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 		reply.VoteGranted = true
 	} else {
 		// aleady voted for others
+		// TODO: better log
 		DPrintfWithServerAndTopic(rf, RaftLab3A, "Alreay Voted for other candidate raft server %d", rf.votedFor)
 	}
 }
@@ -723,7 +723,7 @@ func (rf *Raft) SendHeartBeatToAllPeers() {
 				// Term: -1,
 			}
 			rf.sendHeartBeat(serverIdx, &AppendEntriesArgs{
-				Term:         raftSnapshot.curTerm,
+				Term: raftSnapshot.curTerm,
 				// imutable field
 				LeaderId:     rf.me,
 				LeaderCommit: raftSnapshot.commitIndex,
@@ -752,7 +752,7 @@ func (rf *Raft) SendRequestEntryToAllPeers(argsTmpl AppendEntriesArgs, resChan c
 		go func() {
 			args := argsTmpl
 			firstTry := false
-			
+
 			// Indefinitely Retry
 			for {
 				// update the raft servers status(because these will try indefinitely)
@@ -789,7 +789,7 @@ func (rf *Raft) SendRequestEntryToAllPeers(argsTmpl AppendEntriesArgs, resChan c
 				rf.mu.Lock()
 				latestCurterm := rf.curTerm
 				rf.mu.Unlock()
-				
+
 				// a new leader has been elected (not quite)
 				if !reply.Success && reply.Term > latestCurterm {
 					tmp := reply.Term
@@ -830,12 +830,7 @@ func (rf *Raft) notifyHeartbeat() {
 
 // maybe using a Raft Server Field to replace this function
 func getLastLogTerm(rf *Raft) int {
-	var lastLogTerm int
-	if len(rf.log) == 0 {
-		lastLogTerm = 0
-	} else {
-		lastLogTerm = rf.log[len(rf.log)-1].Term
-	}
+	lastLogTerm := rf.log[len(rf.log)-1].Term
 	return lastLogTerm
 }
 
