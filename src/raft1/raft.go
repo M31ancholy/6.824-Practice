@@ -9,6 +9,7 @@ package raft
 
 import (
 	//	"bytes"
+
 	"math/rand"
 	"sync"
 	"sync/atomic"
@@ -17,7 +18,7 @@ import (
 	//	"6.5840/labgob"
 	"6.5840/labrpc"
 	"6.5840/raftapi"
-	"6.5840/tester1"
+	tester "6.5840/tester1"
 )
 
 type srvStatus = int
@@ -46,7 +47,7 @@ type Raft struct {
 	// -1 stands for not sending any vote
 	votedFor int
 	// raft server storage
-	log []logEntry
+	log []LogEntry
 
 	// channels needed
 
@@ -55,12 +56,18 @@ type Raft struct {
 	heartbeatChan       chan int
 	voteChan            chan bool
 	electionTimeOutChan chan bool
+	applyCh             chan raftapi.ApplyMsg
+	appplyResCh         chan bool
 
 	// volatile properties
 
 	// raft server's current identity
-	status    srvStatus
-	voteCount atomic.Int64
+	status srvStatus
+
+	// two counts
+	voteCount   atomic.Int64
+	commitCount atomic.Int64
+
 	// index of highest log entry known to be
 	// committed (initialized to 0, increases
 	// monotonically)
@@ -77,9 +84,11 @@ type Raft struct {
 	matchIndex []int
 }
 
-type logEntry struct {
+type LogEntry struct {
+	// may not be used... just in case
+	Index   int
 	Term    int
-	Command string
+	Command any
 }
 
 // return currentTerm and whether this server
@@ -165,6 +174,7 @@ type RequestVoteArgs struct {
 	CandidateId int
 
 	// candidate related info
+
 	LastLogIndex int
 	LastLogTerm  int
 }
@@ -190,7 +200,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	if args.Term < rf.curTerm {
 		reply.VoteGranted = false
 		reply.Term = rf.curTerm
-		DPrintfWithServer(rf, "Rejected because server curTerm %d > Candidate %d 's term %d ", rf.curTerm, args.CandidateId, args.Term)
+		DPrintfWithServerAndTopic(rf, RaftLab3A, "Rejected because server curTerm %d > Candidate %d 's term %d ", rf.curTerm, args.CandidateId, args.Term)
 		return
 	}
 
@@ -204,7 +214,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 		rf.status = Follower
 		// rf.heartbeatChan <- true
 		rf.notifyHeartbeat()
-		DPrintfWithServer(rf, "Received RequestVote higher term, turned into follower")
+		DPrintfWithServerAndTopic(rf, RaftLab3A, "Received RequestVote higher term, turned into follower")
 		rf.curTerm = args.Term
 		// when the term goes up votedFor must be reset
 		rf.votedFor = -1
@@ -216,9 +226,27 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	// the or statement is maybe for some network retry
 	// TODO: potential failure
 
-	// TODO: && args.LastLogIndex >= len(rf.log) temporary removed
-	if rf.votedFor == -1 || rf.votedFor == args.CandidateId {
-		DPrintfWithServer(rf, "Voted for candidate raft server %d", args.CandidateId)
+	// add check if the log is up to date
+	// Raft determines which of two logs is more up-to-date
+	// by comparing the index and term of the last entries in the
+	// logs.
+	// If the logs have last entries with different terms, then
+	// the log with the later term is more up-to-date.
+	// If the logs end with the same term, then whichever log is longer is
+	// more up-to-date.
+
+	lastLogTerm := getLastLogTerm(rf)
+	ifCandidateHasUpToDateLog := func() bool {
+		if lastLogTerm == args.LastLogTerm {
+			// compare the log Index
+			return args.LastLogIndex >= rf.commitIndex
+		} else {
+			return args.LastLogTerm > lastLogTerm
+		}
+	}
+
+	if (rf.votedFor == -1 || rf.votedFor == args.CandidateId) && ifCandidateHasUpToDateLog() {
+		DPrintfWithServerAndTopic(rf, RaftLab3A, "Voted for candidate raft server %d", args.CandidateId)
 		// Set VotedFor field
 		rf.votedFor = args.CandidateId
 
@@ -231,7 +259,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 		reply.VoteGranted = true
 	} else {
 		// aleady voted for others
-		DPrintfWithServer(rf, "Alreay Voted for other candidate raft server %d", rf.votedFor)
+		DPrintfWithServerAndTopic(rf, RaftLab3A, "Alreay Voted for other candidate raft server %d", rf.votedFor)
 	}
 }
 
@@ -279,7 +307,7 @@ type AppendEntriesArgs struct {
 	PrevLogTerm int
 	// log entries to store (empty for heartbeat;
 	// may send more than one for efficiency)
-	Entries []logEntry
+	Entries []LogEntry
 	// leader’s commitIndex
 	LeaderCommit int
 }
@@ -292,19 +320,26 @@ type AppendEntriesReply struct {
 	Success bool
 }
 
-// RequestAddAppendEntries process the AppendEntry request
+// RequestAddAppendEntries handles the AppendEntry request
 func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply) {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 
 	if args.Entries == nil {
-		DPrintfWithServer(rf, "Received HeartBeat From %d", args.LeaderId)
+		DPrintfWithServerAndTopic(rf, RaftHeartbeat, "Received HeartBeat From %d", args.LeaderId)
+	} else {
+		DPrintfWithServerAndTopic(rf, RaftLab3B, "Received AppendEntriesRequest From %d", args.LeaderId)
 	}
 
 	// check the term if the term is stale, reject
 	if args.Term < rf.curTerm {
 		reply.Success = false
 		reply.Term = rf.curTerm
+		if args.Entries != nil {
+			DPrintfWithServerAndTopic(rf, RaftLab3B, "AppendEntriesRequest from %d with Entry %+v is rejected because the reqTerm is stale", args.LeaderId, args.Entries)
+		} else {
+			DPrintfWithServerAndTopic(rf, RaftHeartbeat, "AppendEntriesRequest from %d is rejected because the reqTerm is stale", args.LeaderId)
+		}
 		return
 	}
 
@@ -314,7 +349,7 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 	// If a candidate or leader discovers
 	// that its term is out of date, it immediately reverts to follower state.
 	if args.Term > rf.curTerm {
-		DPrintfWithServer(rf, "Received AppendEntries higher term %d", args.Term)
+		DPrintfWithServerAndTopic(rf, RaftLab3A, "Received AppendEntries higher term %d", args.Term)
 		rf.curTerm = args.Term
 		// when the term goes up votedFor must be reset
 		rf.votedFor = -1
@@ -326,12 +361,37 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 	rf.status = Follower
 	rf.heartbeatChan <- -1
 
+	// handle the logEntries
+	if args.Entries != nil {
+		// check if the log is in order, if not, reject (assume that there is only one log)
+		if args.Entries[0].Index != rf.lastApplied+1 {
+			DPrintfWithServerAndTopic(rf, RaftLab3B, "Log from %d comes not in order, the Entry is %+v", args.LeaderId, args.Entries)
+			reply.Success = false
+			reply.Term = rf.curTerm
+			return
+		}
+		DPrintfWithServerAndTopic(rf, RaftLab3B, "Log from %d comes in order, Apply the Entry %+v", args.LeaderId, args.Entries)
+		rf.log = append(rf.log, args.Entries...)
+		// should not commit here... the leader should notify the follower when a log entry is commited
+		// rf.commitIndex++
+		rf.lastApplied++
+		// tell the checker to sync message
+		rf.applyCh <- raftapi.ApplyMsg{
+			CommandValid: true,
+			CommandIndex: args.Entries[0].Index,
+			// just for now
+			Command: args.Entries[0].Command,
+		}
+		DPrintfWithServerAndTopic(rf, RaftLab3B, "Appended new logEntry %+v to local", args.Entries)
+		// DPrintfWithServerAndTopic(rf, RaftLab3B, "Current State is %+v", rf)
+	}
 	reply.Success = true
 	reply.Term = rf.curTerm
 }
 
+// maybe these two functions can be merged
 func (rf *Raft) sendRequestAppendEntries(server int, args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
-	ok := rf.peers[server].Call("Raft.RequestAddAppendEntries", args, reply)
+	ok := rf.peers[server].Call("Raft.RequestAppendEntries", args, reply)
 	return ok
 }
 
@@ -350,16 +410,105 @@ func (rf *Raft) sendHeartBeat(server int, args *AppendEntriesArgs, reply *Append
 // may fail or lose an election.
 //
 // the first return value is the index that the command will appear at
-// if it's ever committed. the second return value is the current
-// term. the third return value is true if this server believes it is
+// if it's ever committed.
+// the second return value is the current
+// term.
+// the third return value is true if this server believes it is
 // the leader.
-func (rf *Raft) Start(command interface{}) (int, int, bool) {
+
+// TODO : What if this function is called several times in a second?
+// First we just assume the frequecy is not very high
+// The Entrance for client Request
+func (rf *Raft) Start(command any) (int, int, bool) {
 	index := -1
 	term := -1
 	isLeader := true
 
 	// Your code here (3B).
+	DPrintfWithServerAndTopic(rf, RaftLab3B, "Received command %+v", command)
+	term, isLeader = rf.GetState()
+	if !isLeader {
+		DPrintfWithServerAndTopic(rf, RaftLab3B, "Not leader discard command %+v", command)
+		return index, term, false
+	}
+	DPrintfWithServerAndTopic(rf, RaftLab3B, "is leader start processing command %+v", command)
+	tmpReceiveChan := make(chan bool)
 
+	// Append to its own log storage
+	rf.mu.Lock()
+	rfLatestTrm := rf.curTerm
+	index = len(rf.log)
+	rf.log = append(rf.log, LogEntry{
+		Index:   index,
+		Term:    rfLatestTrm,
+		Command: command,
+	})
+	// TODO: better set these values
+	entriesToAppend := append(make([]LogEntry, 0), LogEntry{
+		Index:   index,
+		Term:    rfLatestTrm,
+		Command: command,
+	})
+	reqAppendEntryArg := &AppendEntriesArgs{
+		Term:         rfLatestTrm,
+		LeaderId:     rf.me,
+		LeaderCommit: rf.commitIndex,
+		PrevLogIndex: index - 1,
+		PrevLogTerm:  rf.log[index-1].Term,
+		Entries:      entriesToAppend,
+	}
+	rf.mu.Unlock()
+
+	// reset the counter
+	rf.commitCount.Store(1)
+	// Create a channel to receive
+	// ask the followers to add the log
+	go rf.SendRequestEntryToAllPeers(*reqAppendEntryArg, tmpReceiveChan)
+
+	go func() {
+		// waiting for Result
+		// if it is accepted by quorum
+	Outer:
+		for {
+			select {
+			case <-tmpReceiveChan:
+				rf.commitCount.Add(1)
+				if rf.commitCount.Load() > int64(len(rf.peers)/2) {
+					// open a goroutine to receive all other channel
+					// TODO to retry indefinitely
+					//  retry indefinitely is the foundation for the receiver to receive command in order
+					go func() {
+						for <-tmpReceiveChan {
+
+						}
+					}()
+
+					rf.mu.Lock()
+					rf.commitIndex++
+					// tell the checker to sync message
+					DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,curLogs are %+v ", command, rf.commitIndex, rf.log)
+					rf.lastApplied++
+					rf.applyCh <- raftapi.ApplyMsg{
+						CommandValid: true,
+						CommandIndex: index,
+						Command:      command,
+					}
+					rf.mu.Unlock()
+					break Outer
+				}
+				// timeout channel
+				// case <-time.After(1000 * time.Millisecond):
+				// 	return -1, -1, false
+				// }
+			}
+		}
+	}()
+
+	// rf.mu.Lock()
+	// term = rf.curTerm
+	// rf.mu.Unlock()
+
+	DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader returning index:%d,term:%d,isleader: %t", index, term, isLeader)
 	return index, term, isLeader
 }
 
@@ -397,7 +546,7 @@ func (rf *Raft) MainLoop() {
 				if int(rf.voteCount.Load()) > len(rf.peers)/2 {
 					rf.voteCount.Store(0)
 					rf.CandidateToLeader()
-					rf.sendHeartBeatToAllPeers()
+					rf.SendHeartBeatToAllPeers()
 				}
 			case term := <-rf.heartbeatChan:
 				// a leader has been elected
@@ -414,9 +563,9 @@ func (rf *Raft) MainLoop() {
 					break
 				}
 				rf.mu.Unlock()
-				DPrintfWithServer(rf, "election timeout, retry Leader Election")
+				DPrintfWithServerAndTopic(rf, RaftLab3A, "election timeout, retry Leader Election")
 				rf.StartOrRetryLeaderElection()
-				// DPrintfWithServer(rf, "election timeout, back to follower by sending ")
+				// DPrintfWithServerAndTopic(rf, "election timeout, back to follower by sending ")
 				// rf.CandidateToFollower()
 			}
 		case Leader:
@@ -424,6 +573,13 @@ func (rf *Raft) MainLoop() {
 			// prevent the stuck of channel
 			case <-rf.voteChan:
 			case <-rf.electionTimeOutChan:
+			// channel for checking the log can be commited
+			// case <-rf.applyCh:
+			// 	rf.commitCount.Add(1)
+			// 	if int(rf.commitCount.Load()) > len(rf.peers)/2 {
+			// 		rf.commitCount.Store(0)
+			// 		rf.appplyResCh <- true
+			// 	}
 			//send heartBeatToPeer
 			case term := <-rf.heartbeatChan:
 				rf.LeaderToFollower(term)
@@ -431,7 +587,7 @@ func (rf *Raft) MainLoop() {
 			// the logic has been implemented in RequestAppendEntries, so we dont have to do anything here
 			// TODO: the time duration needs to be more accurate
 			case <-time.After(110 * time.Millisecond):
-				rf.sendHeartBeatToAllPeers()
+				rf.SendHeartBeatToAllPeers()
 			}
 		}
 	}
@@ -439,9 +595,6 @@ func (rf *Raft) MainLoop() {
 
 // prepartionForLeaderElection prepare things for leader election
 func (rf *Raft) prepartionForLeaderElection() error {
-	rf.mu.Lock()
-	defer rf.mu.Unlock()
-
 	// increase the term
 	rf.curTerm++
 	rf.votedFor = -1
@@ -468,10 +621,10 @@ func (rf *Raft) CandidateToFollower(term int) {
 		rf.curTerm = term
 		rf.votedFor = -1
 		rf.status = Follower
-		DPrintfWithServer(rf, "Function: Candidate to follower and updated the rf.curTerm to %d", rf.curTerm)
+		DPrintfWithServerAndTopic(rf, RaftLab3A, "Function: Candidate to follower and updated the rf.curTerm to %d", rf.curTerm)
 	} else {
 		rf.status = Follower
-		DPrintfWithServer(rf, "Function: Candidate to follower")
+		DPrintfWithServerAndTopic(rf, RaftLab3A, "Function: Candidate to follower")
 	}
 }
 
@@ -482,25 +635,26 @@ func (rf *Raft) LeaderToFollower(term int) {
 		rf.curTerm = term
 		rf.votedFor = -1
 		rf.status = Follower
-		DPrintfWithServer(rf, "Function: Candidate to follower and updated the rf.curTerm to %d", rf.curTerm)
+		DPrintfWithServerAndTopic(rf, RaftLab3A, "Function: Leader to follower and updated the rf.curTerm to %d", rf.curTerm)
 	} else {
 		rf.status = Follower
-		DPrintfWithServer(rf, "Function: Candidate to follower")
+		DPrintfWithServerAndTopic(rf, RaftLab3A, "Function: Leader to follower")
 	}
 }
 
 func (rf *Raft) CandidateToLeader() {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
-	DPrintfWithServer(rf, "Function: Candidate to leader,current term is %d", rf.curTerm)
+	DPrintfWithServerAndTopic(rf, RaftLab3A, "Function: Candidate to leader,current term is %d", rf.curTerm)
 	rf.status = Leader
 }
 
 // turn the status into candidate and request for vote
 func (rf *Raft) StartOrRetryLeaderElection() {
-	DPrintfWithServer(rf, "Function: StartOrRetryLeaderElection")
+	DPrintfWithServerAndTopic(rf, RaftLab3A, "Function: StartOrRetryLeaderElection")
+	rf.mu.Lock()
 	rf.prepartionForLeaderElection()
-
+	rf.mu.Unlock()
 	// the status below are all Candidate
 	// so sending channel will be processed by the MainLoop
 
@@ -511,24 +665,31 @@ func (rf *Raft) StartOrRetryLeaderElection() {
 
 	// sendRequestVote To all peers
 	raftSnapshot := rf.getCurRfSvcSnapshot()
+	lastLogTerm := getLastLogTerm(raftSnapshot)
+
 	for serverIdx, _ := range rf.peers {
 		// paralell request
 		if serverIdx != rf.me {
 			go func() {
+				// Get the latest term
 				reqArgs := &RequestVoteArgs{
 					CandidateId:  raftSnapshot.me,
 					Term:         raftSnapshot.curTerm,
 					LastLogIndex: raftSnapshot.lastApplied,
-					// LastLogTerm: rf.log,
+					LastLogTerm:  lastLogTerm,
 				}
 				replyStruct := &RequestVoteReply{
 					// anotated because of the encoding/gob rules
 					// VoteGranted: false,
 					// Term: -1,
 				}
-				DPrintfWithServer(rf, "Requesting server %d Vote for leader，reqArgs %+v", serverIdx, reqArgs)
+				DPrintfWithServerAndTopic(rf, RaftLab3A, "Requesting server %d Vote for leader，reqArgs %+v", serverIdx, reqArgs)
 				ok := rf.sendRequestVote(serverIdx, reqArgs, replyStruct)
-				DPrintfWithServer(rf, "Received Vote from raft server %d, result is %t，term received is %d", serverIdx, replyStruct.VoteGranted, replyStruct.Term)
+				if ok {
+					DPrintfWithServerAndTopic(rf, RaftLab3A, "Received Vote from raft server %d, result is %t，term received is %d", serverIdx, replyStruct.VoteGranted, replyStruct.Term)
+				} else {
+					DPrintfWithServerAndTopic(rf, RaftLab3A, "The vote failed to send to server %d", serverIdx)
+				}
 				if ok && replyStruct.VoteGranted {
 					rf.voteChan <- true
 				}
@@ -541,8 +702,10 @@ func (rf *Raft) StartOrRetryLeaderElection() {
 	}
 }
 
-func (rf *Raft) sendHeartBeatToAllPeers() {
+// SendHeartBeatToAllPeers should be called without a lock
+func (rf *Raft) SendHeartBeatToAllPeers() {
 	raftSnapshot := rf.getCurRfSvcSnapshot()
+	DPrintfWithServerAndTopic(rf, RaftHeartbeat, "leader sending heartbeat to all followers")
 	for serverIdx, _ := range rf.peers {
 		if serverIdx == rf.me {
 			continue
@@ -555,8 +718,9 @@ func (rf *Raft) sendHeartBeatToAllPeers() {
 				// Term: -1,
 			}
 			rf.sendHeartBeat(serverIdx, &AppendEntriesArgs{
-				Term:     raftSnapshot.curTerm,
-				LeaderId: rf.me,
+				Term:         raftSnapshot.curTerm,
+				LeaderId:     rf.me,
+				LeaderCommit: rf.commitIndex,
 			}, reply)
 
 			// handle the AppendEntriesReply
@@ -571,13 +735,78 @@ func (rf *Raft) sendHeartBeatToAllPeers() {
 	}
 }
 
+// sendHeartBeatToAllPeers should be called without a lock
+func (rf *Raft) SendRequestEntryToAllPeers(args AppendEntriesArgs, resChan chan bool) {
+	DPrintfWithServerAndTopic(rf, RaftLab3B, "Sending AppendEntry Arg %+v to All peers to request commit.", args)
+	for serverIdx, _ := range rf.peers {
+		if serverIdx == rf.me {
+			continue
+		}
+
+		go func() {
+			firstTry := false
+			// Indefinitely Retry
+			for {
+				// update the raft servers status(because these will try indefinitely)
+				// better set other options
+				// TODO
+				rf.mu.Lock()
+				args.Term = rf.curTerm
+				args.LeaderCommit = rf.commitIndex
+				rf.mu.Unlock()
+
+				
+				reply := &AppendEntriesReply{
+					// anotated because of the encoding/gob rules
+					// Success: false,
+					// Term: -1,
+				}
+				if firstTry {
+					DPrintfWithServerAndTopic(rf, RaftLab3B, "Sending AppendEntryArgs to server %d, content is %+v", serverIdx, args)
+				} else {
+					DPrintfWithServerAndTopic(rf, RaftLab3B, "Resending AppendEntryArgs to server %d, content is %+v", serverIdx, args)
+				}
+				firstTry = false
+				ok := rf.sendRequestAppendEntries(serverIdx, &AppendEntriesArgs{
+					Term:         args.Term,
+					LeaderId:     args.LeaderId,
+					PrevLogIndex: args.PrevLogIndex,
+					PrevLogTerm:  args.PrevLogIndex,
+					Entries:      args.Entries,
+					LeaderCommit: args.LeaderCommit,
+				}, reply)
+				if ok && reply.Success {
+					break
+				}
+				// handle the AppendEntriesReply If has bigger term
+				// TODO: Can be optimized this lock
+				rf.mu.Lock()
+				latestCurterm := rf.curTerm
+				rf.mu.Unlock()
+				// a new leader has been elected
+				if !reply.Success && reply.Term > latestCurterm {
+					tmp := reply.Term
+					rf.heartbeatChan <- tmp
+					return
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			DPrintfWithServerAndTopic(rf, RaftLab3B, "Got a yes AppendEntry response for entry %+v", args.Entries)
+			resChan <- true
+		}()
+	}
+}
+
 func (rf *Raft) getCurRfSvcSnapshot() *Raft {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
+	logCopy := make([]LogEntry, len(rf.log))
+	copy(logCopy, rf.log)
 	rfcpy := &Raft{
 		me:          rf.me,
 		curTerm:     rf.curTerm,
 		lastApplied: rf.lastApplied,
+		log:         logCopy,
 	}
 	return rfcpy
 }
@@ -588,6 +817,17 @@ func (rf *Raft) notifyHeartbeat() {
 	case rf.heartbeatChan <- -1:
 	default:
 	}
+}
+
+// maybe using a Raft Server Field to replace this function
+func getLastLogTerm(rf *Raft) int {
+	var lastLogTerm int
+	if len(rf.log) == 0 {
+		lastLogTerm = 0
+	} else {
+		lastLogTerm = rf.log[len(rf.log)-1].Term
+	}
+	return lastLogTerm
 }
 
 // 50 - 350 random time of Duration
@@ -602,9 +842,11 @@ func randomizedTime2() time.Duration {
 // the service or tester wants to create a Raft server. the ports
 // of all the Raft servers (including this one) are in peers[]. this
 // server's port is peers[me]. all the servers' peers[] arrays
-// have the same order. persister is a place for this server to
+// have the same order.
+// persister is a place for this server to
 // save its persistent state, and also initially holds the most
-// recent saved state, if any. applyCh is a channel on which the
+// recent saved state, if any.
+// applyCh is a channel on which the
 // tester or service expects Raft to send ApplyMsg messages.
 // Make() must return quickly, so it should start goroutines
 // for any long-running work.
@@ -616,11 +858,18 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.me = me
 
 	// Your initialization code here (3A, 3B, 3C).
+
 	// 3A
+	// because it is zero indexed, we should insert dummy logs to make sure that all the things are synced
 	rf.commitIndex = 0
 	rf.lastApplied = 0
 	rf.curTerm = 0
-	rf.log = make([]logEntry, 0)
+	rf.log = make([]LogEntry, 0)
+	rf.log = append(rf.log, LogEntry{
+		Index:   0,
+		Term:    0,
+		Command: 0,
+	})
 	rf.status = Follower
 	rf.votedFor = -1
 
@@ -628,7 +877,8 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.heartbeatChan = make(chan int)
 	rf.voteChan = make(chan bool)
 	rf.electionTimeOutChan = make(chan bool)
-
+	rf.applyCh = applyCh
+	rf.appplyResCh = make(chan bool)
 	// initialize from state persisted before a crash
 	rf.readPersist(persister.ReadRaftState())
 
