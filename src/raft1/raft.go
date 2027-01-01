@@ -427,6 +427,7 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	// Your code here (3B).
 	DPrintfWithServerAndTopic(rf, RaftLab3B, "Received command %+v", command)
 	term, isLeader = rf.GetState()
+	index = len(rf.getCurRfSvcSnapshot().log)
 	if !isLeader {
 		DPrintfWithServerAndTopic(rf, RaftLab3B, "Not leader discard command %+v", command)
 		return index, term, false
@@ -434,16 +435,18 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	DPrintfWithServerAndTopic(rf, RaftLab3B, "is leader start processing command %+v", command)
 	tmpReceiveChan := make(chan bool)
 
-	// Append to its own log storage
+	// Append to its own log storage (need a write lock)
 	rf.mu.Lock()
 	rfLatestTrm := rf.curTerm
-	index = len(rf.log)
 	rf.log = append(rf.log, LogEntry{
 		Index:   index,
 		Term:    rfLatestTrm,
 		Command: command,
 	})
 	rf.lastApplied++
+	rf.mu.Unlock()
+
+	rf.mu.RLock()
 	// TODO: better set these values
 	entriesToSend := append(make([]LogEntry, 0), LogEntry{
 		Index:   index,
@@ -459,7 +462,7 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 		Term:         rfLatestTrm,
 		LeaderCommit: rf.commitIndex,
 	}
-	rf.mu.Unlock()
+	rf.mu.RUnlock()
 
 	// reset the counter
 	rf.commitCount.Store(1)
@@ -721,7 +724,7 @@ func (rf *Raft) SendHeartBeatToAllPeers() {
 			}
 			rf.sendHeartBeat(serverIdx, &AppendEntriesArgs{
 				Term:         raftSnapshot.curTerm,
-				// imutable
+				// imutable field
 				LeaderId:     rf.me,
 				LeaderCommit: raftSnapshot.commitIndex,
 			}, reply)
