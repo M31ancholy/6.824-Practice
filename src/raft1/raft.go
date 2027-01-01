@@ -32,7 +32,7 @@ const (
 // A Go object implementing a single Raft peer.
 type Raft struct {
 	// these are four properties that wont be constantly changed
-	mu        sync.Mutex          // Lock to protect shared access to this peer's state
+	mu        sync.RWMutex          // Lock to protect shared access to this peer's state
 	peers     []*labrpc.ClientEnd // RPC end points of all peers
 	persister *tester.Persister   // Object to hold this peer's persisted state
 	me        int                 // this peer's index into peers[]
@@ -101,8 +101,8 @@ func (rf *Raft) GetState() (int, bool) {
 	// Your code here (3A).
 	// no need to Lock its just a curSnapshot
 	// the function is acted as a way to observe
-	rf.mu.Lock()
-	defer rf.mu.Unlock()
+	rf.mu.RLock()
+	defer rf.mu.RUnlock()
 
 	term = rf.curTerm
 	isleader = (rf.status == Leader)
@@ -443,19 +443,21 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 		Term:    rfLatestTrm,
 		Command: command,
 	})
+	rf.lastApplied++
 	// TODO: better set these values
-	entriesToAppend := append(make([]LogEntry, 0), LogEntry{
+	entriesToSend := append(make([]LogEntry, 0), LogEntry{
 		Index:   index,
 		Term:    rfLatestTrm,
 		Command: command,
 	})
-	reqAppendEntryArg := &AppendEntriesArgs{
-		Term:         rfLatestTrm,
+	reqAppendEntryArgTmpl := AppendEntriesArgs{
 		LeaderId:     rf.me,
-		LeaderCommit: rf.commitIndex,
+		Entries:      entriesToSend,
 		PrevLogIndex: index - 1,
 		PrevLogTerm:  rf.log[index-1].Term,
-		Entries:      entriesToAppend,
+		// mutable in the following retry
+		Term:         rfLatestTrm,
+		LeaderCommit: rf.commitIndex,
 	}
 	rf.mu.Unlock()
 
@@ -463,7 +465,7 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	rf.commitCount.Store(1)
 	// Create a channel to receive
 	// ask the followers to add the log
-	go rf.SendRequestEntryToAllPeers(*reqAppendEntryArg, tmpReceiveChan)
+	go rf.SendRequestEntryToAllPeers(reqAppendEntryArgTmpl, tmpReceiveChan)
 
 	go func() {
 		// waiting for Result
@@ -719,8 +721,9 @@ func (rf *Raft) SendHeartBeatToAllPeers() {
 			}
 			rf.sendHeartBeat(serverIdx, &AppendEntriesArgs{
 				Term:         raftSnapshot.curTerm,
+				// imutable
 				LeaderId:     rf.me,
-				LeaderCommit: rf.commitIndex,
+				LeaderCommit: raftSnapshot.commitIndex,
 			}, reply)
 
 			// handle the AppendEntriesReply
@@ -736,26 +739,25 @@ func (rf *Raft) SendHeartBeatToAllPeers() {
 }
 
 // sendHeartBeatToAllPeers should be called without a lock
-func (rf *Raft) SendRequestEntryToAllPeers(args AppendEntriesArgs, resChan chan bool) {
-	DPrintfWithServerAndTopic(rf, RaftLab3B, "Sending AppendEntry Arg %+v to All peers to request commit.", args)
+func (rf *Raft) SendRequestEntryToAllPeers(argsTmpl AppendEntriesArgs, resChan chan bool) {
+	DPrintfWithServerAndTopic(rf, RaftLab3B, "Sending AppendEntry in ArgTmpl %+v to All peers to request commit.", argsTmpl)
 	for serverIdx, _ := range rf.peers {
 		if serverIdx == rf.me {
 			continue
 		}
 
 		go func() {
+			args := argsTmpl
 			firstTry := false
+			
 			// Indefinitely Retry
 			for {
 				// update the raft servers status(because these will try indefinitely)
-				// better set other options
-				// TODO
-				rf.mu.Lock()
+				rf.mu.RLock()
 				args.Term = rf.curTerm
 				args.LeaderCommit = rf.commitIndex
-				rf.mu.Unlock()
+				rf.mu.RUnlock()
 
-				
 				reply := &AppendEntriesReply{
 					// anotated because of the encoding/gob rules
 					// Success: false,
@@ -767,6 +769,7 @@ func (rf *Raft) SendRequestEntryToAllPeers(args AppendEntriesArgs, resChan chan 
 					DPrintfWithServerAndTopic(rf, RaftLab3B, "Resending AppendEntryArgs to server %d, content is %+v", serverIdx, args)
 				}
 				firstTry = false
+
 				ok := rf.sendRequestAppendEntries(serverIdx, &AppendEntriesArgs{
 					Term:         args.Term,
 					LeaderId:     args.LeaderId,
@@ -783,7 +786,8 @@ func (rf *Raft) SendRequestEntryToAllPeers(args AppendEntriesArgs, resChan chan 
 				rf.mu.Lock()
 				latestCurterm := rf.curTerm
 				rf.mu.Unlock()
-				// a new leader has been elected
+				
+				// a new leader has been elected (not quite)
 				if !reply.Success && reply.Term > latestCurterm {
 					tmp := reply.Term
 					rf.heartbeatChan <- tmp
@@ -797,14 +801,16 @@ func (rf *Raft) SendRequestEntryToAllPeers(args AppendEntriesArgs, resChan chan 
 	}
 }
 
+// getCurRfSvcSnapshot should be called without a lock
 func (rf *Raft) getCurRfSvcSnapshot() *Raft {
-	rf.mu.Lock()
-	defer rf.mu.Unlock()
+	rf.mu.RLock()
+	defer rf.mu.RUnlock()
 	logCopy := make([]LogEntry, len(rf.log))
 	copy(logCopy, rf.log)
 	rfcpy := &Raft{
 		me:          rf.me,
 		curTerm:     rf.curTerm,
+		commitIndex: rf.commitIndex,
 		lastApplied: rf.lastApplied,
 		log:         logCopy,
 	}

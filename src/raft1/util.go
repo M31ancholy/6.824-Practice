@@ -21,7 +21,7 @@ const Debug = true
 func init() {
 	topicmap = make(map[string]bool)
 	topicmap[RaftHeartbeat] = false
-	topicmap[RaftLab3A] = true
+	topicmap[RaftLab3A] = false
 	topicmap[RaftLab3B] = true
 }
 
