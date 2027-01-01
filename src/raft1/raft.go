@@ -369,12 +369,12 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 		rfLatestIndex := len(rf.log) - 1
 		// Reply false if log doesn’t contain an entry at prevLogIndex
 		// whose term matches prevLogTerm
-		if args.PrevLogIndex > rfLatestIndex || rf.log[args.PrevLogIndex].Term != args.PrevLogTerm{
+		if args.PrevLogIndex > rfLatestIndex || rf.log[args.PrevLogIndex].Term != args.PrevLogTerm {
 			reply.Success = false
 			reply.Term = rf.curTerm
 			return
 		}
-	
+
 		// If an existing entry conflicts with a new one (same index
 		// but different terms), delete the existing entry and all that
 		// follow it
@@ -484,7 +484,9 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	rf.mu.RUnlock()
 
 	// reset the counter
-	rf.commitCount.Store(1)
+	var tmpCommitCount atomic.Int64
+	tmpCommitCount.Store(1)
+	// atomic.
 	// Create a channel to receive
 	// ask the followers to add the log
 	go rf.SendRequestEntryToAllPeers(reqAppendEntryArgTmpl, tmpReceiveChan)
@@ -492,38 +494,29 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	go func() {
 		// waiting for Result
 		// if it is accepted by quorum
-	Outer:
-		for {
-			select {
-			case <-tmpReceiveChan:
-				rf.commitCount.Add(1)
-				if rf.commitCount.Load() > int64(len(rf.peers)/2) {
-					// open a goroutine to receive all other channel
-					// TODO to retry indefinitely
-					//  retry indefinitely is the foundation for the receiver to receive command in order
-					go func() {
-						for <-tmpReceiveChan {
+		for <- tmpReceiveChan {
+			tmpCommitCount.Add(1)
+			if tmpCommitCount.Load() > int64(len(rf.peers)/2) {
+				// open a goroutine to receive all other channel
+				// TODO to retry indefinitely
+				//  retry indefinitely is the foundation for the receiver to receive command in order
+				go func() {
+					for <-tmpReceiveChan {
 
-						}
-					}()
-
-					rf.mu.Lock()
-					// the leader should notify the follower when a log entry is commited
-					rf.commitIndex++
-					// tell the checker to sync message
-					DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,curLogs are %+v ", command, rf.commitIndex, rf.log)
-					rf.applyCh <- raftapi.ApplyMsg{
-						CommandValid: true,
-						CommandIndex: index,
-						Command:      command,
 					}
-					rf.mu.Unlock()
-					break Outer
+				}()
+				rf.mu.Lock()
+				// FIXME this impl is flawed
+				// should read paper §5.3 §5.4
+				rf.commitIndex++
+				// tell the checker to sync message
+				DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,curLogs are %+v ", command, rf.commitIndex, rf.log)
+				rf.applyCh <- raftapi.ApplyMsg{
+					CommandValid: true,
+					CommandIndex: index,
+					Command:      command,
 				}
-				// timeout channel
-				// case <-time.After(1000 * time.Millisecond):
-				// 	return -1, -1, false
-				// }
+				rf.mu.Unlock()
 			}
 		}
 	}()
