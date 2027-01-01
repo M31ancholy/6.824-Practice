@@ -789,7 +789,7 @@ func (rf *Raft) SendRequestEntryToAllPeers(args AppendEntriesArgs, resChan chan 
 					rf.heartbeatChan <- tmp
 					return
 				}
-				time.Sleep(100 * time.Millisecond)
+				time.Sleep(10 * time.Millisecond)
 			}
 			DPrintfWithServerAndTopic(rf, RaftLab3B, "Got a yes AppendEntry response for entry %+v", args.Entries)
 			resChan <- true
