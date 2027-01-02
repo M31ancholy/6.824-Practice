@@ -680,7 +680,7 @@ func (rf *Raft) CandidateToLeader() {
 
 	// initialize the Volatile state on leaders (nextIndex matchIndex)
 	rf.nextIndex = make([]int, len(rf.peers))
-	for i:=0;i<len(rf.peers);i++{
+	for i := 0; i < len(rf.peers); i++ {
 		rf.nextIndex[i] = len(rf.log)
 	}
 	rf.matchIndex = make([]int, len(rf.peers))
