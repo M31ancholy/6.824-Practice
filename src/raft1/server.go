@@ -124,6 +124,7 @@ func (rs *rfsrv) applier(applyCh chan raftapi.ApplyMsg) {
 // Periodically snapshot raft state. When receiving an snapshot on the
 // apply channel communicate in a IngestLog RPC the snapshot to
 // tester.
+// NOTE This is also core copy state function
 func (rs *rfsrv) applierSnap(applyCh chan raftapi.ApplyMsg) {
 	if rs.raft == nil {
 		return // ???

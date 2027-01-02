@@ -196,7 +196,7 @@ func (ts *Test) CheckLogs(i int, m raftapi.ApplyMsg) (string, bool) {
 	return err_msg, prevok
 }
 
-// Core Copy Function
+// NOTE: Core Copy Function
 func (ts *Test) IngestLog(i int, xlog map[int]any) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
