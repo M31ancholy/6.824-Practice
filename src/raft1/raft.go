@@ -232,7 +232,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	}
 	reply.Term = rf.curTerm
 
-	// default to 	
+	// default to
 	// if votedFor is null or candidateId, and candidate’s log is at
 	// least as up-to-date as receiver’s log, grant vote
 	// the or statement is maybe for some network retry
@@ -263,8 +263,8 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 		DPrintfWithServerAndTopic(rf, RaftLab3A, "The candidate %d dont have the up-to-date log, reject the requestvote", args.CandidateId)
 	}
 
-	// vote for the candidate 
-	
+	// vote for the candidate
+
 	// Set VotedFor field
 	rf.votedFor = args.CandidateId
 	DPrintfWithServerAndTopic(rf, RaftLab3A, "Voted for candidate raft server %d", args.CandidateId)
@@ -383,6 +383,7 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 		rfLatestIndex := len(rf.log) - 1
 		// Reply false if log doesn’t contain an entry at prevLogIndex
 		// whose term matches prevLogTerm
+		// FIXME maybe seperated
 		if args.PrevLogIndex > rfLatestIndex || rf.log[args.PrevLogIndex].Term != args.PrevLogTerm {
 			reply.Success = false
 			reply.Term = rf.curTerm
@@ -401,21 +402,24 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 				goto EndAppendLog
 			}
 		}
+		DPrintfWithServerAndTopic(rf, RaftLab3B, "Appending new entries %+v", args.Entries)
 		rf.log = append(rf.log, args.Entries...)
 	EndAppendLog:
+	}
 
-		// If leaderCommit > commitIndex, set commitIndex =	min(leaderCommit, index of last new entry)
-		if args.LeaderCommit > rf.commitIndex {
-			prevCommitIdx := rf.commitIndex
-			rf.commitIndex = min(args.LeaderCommit, len(rf.log)-1)
-			// tell the applych these newly commited log
-			for idx := prevCommitIdx; idx <= min(len(rf.log)-1, rf.commitIndex); idx++ {
-				rf.applyCh <- raftapi.ApplyMsg{
-					CommandValid: true,
-					CommandIndex: rf.log[idx].Index,
-					Command:      rf.log[idx].Command,
-				}
+	// This should be done in any cases
+	// If leaderCommit > commitIndex, set commitIndex =	min(leaderCommit, index of last new entry)
+	if args.LeaderCommit > rf.commitIndex {
+		rf.commitIndex = min(args.LeaderCommit, len(rf.log)-1)
+		// tell the applych these newly commited log
+		for idx := rf.lastApplied + 1; idx <= rf.commitIndex; idx++ {
+			DPrintfWithServerAndTopic(rf, RaftLab3B, "Follower(maybe not) appling entry %+v to the state machine", rf.log[idx])
+			rf.applyCh <- raftapi.ApplyMsg{
+				CommandValid: true,
+				CommandIndex: rf.log[idx].Index,
+				Command:      rf.log[idx].Command,
 			}
+			rf.lastApplied = idx
 		}
 	}
 
@@ -427,6 +431,20 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 	reply.Success = true
 	reply.Term = rf.curTerm
 }
+
+// func (rf *Raft) applyLogs() {
+// 	rf.mu.Lock()
+// 	defer rf.mu.Unlock()
+
+// 	for i := rf.lastApplied + 1; i <= rf.commitIndex; i++ {
+// 		rf.applyCh <- raftapi.ApplyMsg{
+// 			CommandValid: true,
+// 			Command: rf.log[i].Command,
+// 			CommandIndex: i,
+// 		}
+// 		rf.lastApplied = i
+// 	}
+// }
 
 // maybe these two functions can be merged
 func (rf *Raft) sendRequestAppendEntries(server int, args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
@@ -538,6 +556,7 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 						CommandIndex: rf.log[idx].Index,
 						Command:      rf.log[idx].Command,
 					}
+					rf.lastApplied++
 				}
 				rf.mu.Unlock()
 			}
@@ -851,7 +870,7 @@ func (rf *Raft) SendRequestEntryToAllPeers(argsTmpl AppendEntriesArgs, resChan c
 func (rf *Raft) getCurRfSvcSnapshot() *Raft {
 	rf.mu.RLock()
 	defer rf.mu.RUnlock()
-	logCopy := make([]LogEntry,0)
+	logCopy := make([]LogEntry, 0)
 	// deepcopy
 	for i := 0; i < len(rf.log); i++ {
 		logCopy = append(logCopy, rf.log[i])
