@@ -841,7 +841,10 @@ func (rf *Raft) getCurRfSvcSnapshot() *Raft {
 	rf.mu.RLock()
 	defer rf.mu.RUnlock()
 	logCopy := make([]LogEntry, len(rf.log))
-	copy(logCopy, rf.log)
+	// deepcopy
+	for i := 0; i < len(rf.log); i++ {
+		logCopy = append(logCopy,rf.log[i])
+	}
 	rfcpy := &Raft{
 		me:          rf.me,
 		curTerm:     rf.curTerm,
