@@ -31,7 +31,7 @@ const (
 
 // A Go object implementing a single Raft peer.
 type Raft struct {
-	// these are four properties that wont be constantly changed
+	// these are four properties that will never be changed
 	mu        sync.RWMutex        // Lock to protect shared access to this peer's state
 	peers     []*labrpc.ClientEnd // RPC end points of all peers
 	persister *tester.Persister   // Object to hold this peer's persisted state
@@ -41,7 +41,7 @@ type Raft struct {
 	// Look at the paper's Figure 2 for a description of what
 	// state a Raft server must maintain.
 
-	// curTerm of this server
+	// current Term of this server
 	curTerm int
 	// candidate id that this server votedFor
 	// -1 stands for not sending any vote
@@ -65,7 +65,9 @@ type Raft struct {
 	status srvStatus
 
 	// two counts
-	voteCount   atomic.Int64
+	voteCount atomic.Int64
+
+	// Deprecated
 	commitCount atomic.Int64
 
 	// index of highest log entry known to be
@@ -79,8 +81,16 @@ type Raft struct {
 	lastApplied int
 
 	// volatile state especially for leaders
+	// (Reinitialized after election)
+
+	// for each server, index of the next log entry
+	// to send to that server (initialized to leader
+	// last log index + 1)
 	nextIndex []int
 
+	// for each server, index of highest log entry
+	// known to be replicated on server
+	// (initialized to 0, increases monotonically)
 	matchIndex []int
 }
 
@@ -667,6 +677,13 @@ func (rf *Raft) CandidateToLeader() {
 	defer rf.mu.Unlock()
 	DPrintfWithServerAndTopic(rf, RaftLab3A, "Function: Candidate to leader,current term is %d", rf.curTerm)
 	rf.status = Leader
+
+	// initialize the Volatile state on leaders (nextIndex matchIndex)
+	rf.nextIndex = make([]int, len(rf.peers))
+	for i:=0;i<len(rf.peers);i++{
+		rf.nextIndex[i] = len(rf.log)
+	}
+	rf.matchIndex = make([]int, len(rf.peers))
 }
 
 // turn the status into candidate and request for vote
@@ -878,8 +895,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 
 	// Your initialization code here (3A, 3B, 3C).
 
-	// 3A
-	// because it is zero indexed, we should insert dummy logs to make sure that all the things are synced
+	// because it is zero indexed, we should insert dummy logs to make sure that all the logs are synced
 	rf.commitIndex = 0
 	rf.lastApplied = 0
 	rf.curTerm = 0
@@ -898,6 +914,12 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.electionTimeOutChan = make(chan bool)
 	rf.applyCh = applyCh
 	rf.appplyResCh = make(chan bool)
+
+	// initialize volatile state on leaders
+	// to avoid some potential problems
+	rf.nextIndex = make([]int, len(peers))
+	rf.matchIndex = make([]int, len(peers))
+
 	// initialize from state persisted before a crash
 	rf.readPersist(persister.ReadRaftState())
 
