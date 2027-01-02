@@ -395,7 +395,7 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 			prevCommitIdx := rf.commitIndex
 			rf.commitIndex = min(args.LeaderCommit, len(rf.log)-1)
 			// tell the applych these newly commited log
-			for idx := prevCommitIdx + 1; idx <= min(len(rf.log)-1, rf.commitIndex); idx++ {
+			for idx := prevCommitIdx; idx <= min(len(rf.log)-1, rf.commitIndex); idx++ {
 				rf.applyCh <- raftapi.ApplyMsg{
 					CommandValid: true,
 					CommandIndex: rf.log[idx].Index,
@@ -506,11 +506,11 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 					}
 				}()
 				rf.mu.Lock()
-				// FIXME this impl is flawed
-				// should read paper §5.3 §5.4
+
+				// Paper §5.3 §5.4
 				prevCommitIndex := rf.commitIndex
 				rf.commitIndex = max(rf.commitIndex, index)
-
+				// tell the checker to sync message
 				for idx := prevCommitIndex; idx <= min(len(rf.log)-1, rf.commitIndex); idx++ {
 					DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader Commited command %+v,current leader commitIndex is %d,curLogs are %+v ", command, rf.commitIndex, rf.log)
 					rf.applyCh <- raftapi.ApplyMsg{
@@ -519,7 +519,6 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 						Command:      rf.log[idx].Command,
 					}
 				}
-				// tell the checker to sync message
 				rf.mu.Unlock()
 			}
 		}
@@ -529,7 +528,7 @@ func (rf *Raft) Start(command any) (int, int, bool) {
 	// term = rf.curTerm
 	// rf.mu.Unlock()
 
-	DPrintfWithServerAndTopic(rf, RaftLab3B, "Leader returning index:%d,term:%d,isleader: %t", index, term, isLeader)
+	DPrintfWithServerAndTopic(rf, RaftLab3B, "Function Start(): leader returning resp index: %d,term: %d,isleader: %t", index, term, isLeader)
 	return index, term, isLeader
 }
 
@@ -543,9 +542,9 @@ func (rf *Raft) MainLoop() {
 		// ms := 50 + (rand.Int63() % 300)
 		// time.Sleep(time.Duration(ms) * time.Millisecond)
 
-		rf.mu.Lock()
+		rf.mu.RLock()
 		state := rf.status
-		rf.mu.Unlock()
+		rf.mu.RUnlock()
 		switch state {
 		case Follower:
 			select {
@@ -814,7 +813,7 @@ func (rf *Raft) SendRequestEntryToAllPeers(argsTmpl AppendEntriesArgs, resChan c
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
-			DPrintfWithServerAndTopic(rf, RaftLab3B, "Got a yes AppendEntry response for entry %+v", args.Entries)
+			DPrintfWithServerAndTopic(rf, RaftLab3B, "Got a yes AppendEntry response from server %d for entry %+v", serverIdx, args.Entries)
 			resChan <- true
 		}()
 	}
