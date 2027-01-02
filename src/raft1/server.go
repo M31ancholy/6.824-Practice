@@ -103,6 +103,7 @@ func (rs *rfsrv) getraft() raftapi.Raft {
 // The Raft server sends each command into an ChecLogs RPC to the
 // tester so that the tester knows what the server has received and
 // can check against what it expected.
+// NOTE the main applier cycle
 func (rs *rfsrv) applier(applyCh chan raftapi.ApplyMsg) {
 	for m := range applyCh {
 		if m.CommandValid == false {

@@ -418,6 +418,12 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 			}
 		}
 	}
+
+	if args.Entries != nil {
+		DPrintfWithServerAndTopic(rf, RaftLab3B, "AppendEntriesRequest from %d with Entry %+v is accepted", args.LeaderId, args.Entries)
+	} else {
+		DPrintfWithServerAndTopic(rf, RaftHeartbeat, "HeartBeat from %d is accepted", args.LeaderId)
+	}
 	reply.Success = true
 	reply.Term = rf.curTerm
 }
@@ -777,7 +783,7 @@ func (rf *Raft) SendHeartBeatToAllPeers() {
 	}
 }
 
-// sendHeartBeatToAllPeers should be called without a lock
+// SendRequestEntryToAllPeers should be called without a lock
 func (rf *Raft) SendRequestEntryToAllPeers(argsTmpl AppendEntriesArgs, resChan chan bool) {
 	DPrintfWithServerAndTopic(rf, RaftLab3B, "Sending AppendEntry in ArgTmpl %+v to All peers to request commit.", argsTmpl)
 	for serverIdx, _ := range rf.peers {
@@ -845,7 +851,7 @@ func (rf *Raft) SendRequestEntryToAllPeers(argsTmpl AppendEntriesArgs, resChan c
 func (rf *Raft) getCurRfSvcSnapshot() *Raft {
 	rf.mu.RLock()
 	defer rf.mu.RUnlock()
-	logCopy := make([]LogEntry, len(rf.log))
+	logCopy := make([]LogEntry,0)
 	// deepcopy
 	for i := 0; i < len(rf.log); i++ {
 		logCopy = append(logCopy, rf.log[i])

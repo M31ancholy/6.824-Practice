@@ -173,6 +173,7 @@ func (ts *Test) checkTerms() int {
 	return term
 }
 
+// NOTE the real copy procedure
 func (ts *Test) CheckLogs(i int, m raftapi.ApplyMsg) (string, bool) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
@@ -189,6 +190,7 @@ func (ts *Test) CheckLogs(i int, m raftapi.ApplyMsg) (string, bool) {
 		}
 	}
 	_, prevok := me.entry(m.CommandIndex - 1)
+	// NOTE copy the server state to the logs
 	me.logs[m.CommandIndex] = v
 	if m.CommandIndex > ts.maxIndex {
 		ts.maxIndex = m.CommandIndex
@@ -197,6 +199,7 @@ func (ts *Test) CheckLogs(i int, m raftapi.ApplyMsg) (string, bool) {
 }
 
 // NOTE: Core Copy Function
+// used in snapshot
 func (ts *Test) IngestLog(i int, xlog map[int]any) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
