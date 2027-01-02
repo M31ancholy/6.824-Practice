@@ -786,6 +786,7 @@ func (rf *Raft) SendRequestEntryToAllPeers(argsTmpl AppendEntriesArgs, resChan c
 			firstTry := false
 
 			// Indefinitely Retry
+			// FIXME the retry should use nextIndex and matchIndex not this
 			for {
 				// update the raft servers status(because these will try indefinitely)
 				rf.mu.RLock()
