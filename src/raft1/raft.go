@@ -232,6 +232,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	}
 	reply.Term = rf.curTerm
 
+	// default to 	
 	// if votedFor is null or candidateId, and candidate’s log is at
 	// least as up-to-date as receiver’s log, grant vote
 	// the or statement is maybe for some network retry
@@ -254,24 +255,27 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 			return args.LastLogTerm > lastLogTerm
 		}
 	}
-
-	if (rf.votedFor == -1 || rf.votedFor == args.CandidateId) && ifCandidateHasUpToDateLog() {
-		DPrintfWithServerAndTopic(rf, RaftLab3A, "Voted for candidate raft server %d", args.CandidateId)
-		// Set VotedFor field
-		rf.votedFor = args.CandidateId
-
-		// become a follower
-		// Once turned into a follower, should interrupt current leaderelection
-		rf.status = Follower
-		// rf.heartbeatChan <- true
-		rf.notifyHeartbeat()
-
-		reply.VoteGranted = true
-	} else {
-		// aleady voted for others
-		// TODO: better log
-		DPrintfWithServerAndTopic(rf, RaftLab3A, "Alreay Voted for other candidate raft server %d", rf.votedFor)
+	if !(rf.votedFor == -1 || rf.votedFor == args.CandidateId) {
+		DPrintfWithServerAndTopic(rf, RaftLab3A, "Alreay Voted for other candidate raft server %d,reject requestvote from candidate %d", rf.votedFor, args.CandidateId)
 	}
+
+	if !ifCandidateHasUpToDateLog() {
+		DPrintfWithServerAndTopic(rf, RaftLab3A, "The candidate %d dont have the up-to-date log, reject the requestvote", args.CandidateId)
+	}
+
+	// vote for the candidate 
+	
+	// Set VotedFor field
+	rf.votedFor = args.CandidateId
+	DPrintfWithServerAndTopic(rf, RaftLab3A, "Voted for candidate raft server %d", args.CandidateId)
+
+	// become a follower
+	// Once turned into a follower, should interrupt current leaderelection
+	rf.status = Follower
+	// rf.heartbeatChan <- true
+	rf.notifyHeartbeat()
+
+	reply.VoteGranted = true
 }
 
 // example code to send a RequestVote RPC to a server.
@@ -844,7 +848,7 @@ func (rf *Raft) getCurRfSvcSnapshot() *Raft {
 	logCopy := make([]LogEntry, len(rf.log))
 	// deepcopy
 	for i := 0; i < len(rf.log); i++ {
-		logCopy = append(logCopy,rf.log[i])
+		logCopy = append(logCopy, rf.log[i])
 	}
 	rfcpy := &Raft{
 		me:          rf.me,
