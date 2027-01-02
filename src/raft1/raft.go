@@ -247,10 +247,10 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	// more up-to-date.
 
 	lastLogTerm := getLastLogTerm(rf)
-	ifCandidateHasUpToDateLog := func() bool {
+	candidateHasUpToDateLog := func() bool {
 		if lastLogTerm == args.LastLogTerm {
 			// compare the log Index
-			return args.LastLogIndex >= len(rf.log)-1
+			return args.LastLogIndex > rf.log[len(rf.log)-1].Index
 		} else {
 			return args.LastLogTerm > lastLogTerm
 		}
@@ -259,7 +259,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 		DPrintfWithServerAndTopic(rf, RaftLab3A, "Alreay Voted for other candidate raft server %d,reject requestvote from candidate %d", rf.votedFor, args.CandidateId)
 	}
 
-	if !ifCandidateHasUpToDateLog() {
+	if !candidateHasUpToDateLog() {
 		DPrintfWithServerAndTopic(rf, RaftLab3A, "The candidate %d dont have the up-to-date log, reject the requestvote", args.CandidateId)
 	}
 
@@ -398,7 +398,7 @@ func (rf *Raft) RequestAppendEntries(args *AppendEntriesArgs, reply *AppendEntri
 				// remove the target log and the logs afterwards
 				rf.log = rf.log[:args.Entries[0].Index+1]
 			} else {
-				// TODO: multiple AppendEntries not handled, maybe needing further checking
+				// TODO: multiple AppendEntries not supported, maybe needing further checking
 				goto EndAppendLog
 			}
 		}
